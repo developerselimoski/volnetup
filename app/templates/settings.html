@@ -334,6 +334,16 @@
   </div>
   <p class="muted small">Veri saklama süreleri sunucudaki <code>/opt/vmmon/app.env</code> dosyasından yönetilir.</p>
 </div>
+<div class="upd-overlay" id="updOverlay" hidden>
+  <div class="upd-ov-box">
+    <img src="{{ url_for('static', filename='update-splash.jpg') }}" alt="Volnetup" class="upd-ov-img">
+    <div class="upd-ov-title">Sistem güncelleniyor ve uygulama yeniden başlatılıyor</div>
+    <div class="upd-ov-track"><div class="upd-ov-bar" id="ovBar"></div></div>
+    <div class="upd-ov-info"><span id="ovStep">Güncelleme başlıyor...</span><span id="ovPct">%0</span></div>
+    <p class="upd-ov-note">Lütfen bu sayfayı kapatmayın. Güncelleme bitince giriş ekranına yönlendirileceksiniz.</p>
+    <button type="button" class="btn" id="ovClose" style="display:none">Kapat</button>
+  </div>
+</div>
 <div class="upd-wrap"><div class="card upd-card" id="updCard">
   <h2>Güncellemeler</h2>
   <div class="kv">
@@ -388,7 +398,42 @@
   let polling = null, busy = false;
   const ST = {starting: 'Güncelleme başlıyor...', downloading: 'Yeni sürüm indiriliyor...', installing: 'Yeni sürüm kuruluyor...',
               restarting: 'Uygulama yeniden başlatılıyor, bu 1-3 dakika sürebilir...'};
+  const STAGE = {starting: [2, 10], downloading: [10, 35], installing: [35, 55], restarting: [55, 95]};
+  let prog = 0, cap = 0, ticker = null, finished = false;
   function msg(t, cls) { const m = $u('updMsg'); m.hidden = !t; m.className = 'upd-msg ' + (cls || ''); m.textContent = t || ''; }
+  function ovShow() {
+    const o = $u('updOverlay');
+    if (!o.hidden) return;
+    o.hidden = false; document.body.style.overflow = 'hidden';
+    ticker = setInterval(() => { if (prog < cap) { prog = Math.min(cap, prog + Math.max(0.15, (cap - prog) / 40)); bar(); } }, 400);
+  }
+  function bar() { $u('ovBar').style.width = prog.toFixed(1) + '%'; $u('ovPct').textContent = '%' + Math.floor(prog); }
+  function stage(st, text) {
+    const r = STAGE[st];
+    if (r) { prog = Math.max(prog, r[0]); cap = Math.max(cap, r[1]); }
+    $u('ovStep').textContent = text || ST[st] || '';
+    bar();
+  }
+  async function toLogin() {
+    try { await fetch('/logout', {method: 'POST', headers: {'X-CSRF-Token': CSRF}, credentials: 'same-origin', redirect: 'manual'}); } catch (e) { /* ignore */ }
+    location.href = '/login';
+  }
+  function ovDone(text) {
+    finished = true; clearInterval(ticker); prog = cap = 100; bar();
+    $u('ovBar').classList.add('done');
+    $u('ovStep').textContent = text + ' · Giriş ekranına yönlendiriliyorsunuz...';
+    setTimeout(toLogin, 3000);
+  }
+  function ovFail(text) {
+    finished = true; clearInterval(ticker);
+    $u('ovBar').classList.add('fail');
+    $u('ovStep').textContent = text;
+    $u('ovClose').style.display = '';
+  }
+  $u('ovClose').onclick = async () => {
+    try { await api('/api/update/ack', {method: 'POST', body: {}}); } catch (e) { /* ignore */ }
+    location.reload();
+  };
   function render(d) {
     $u('updCur').textContent = d.current;
     const L = d.latest || {};
@@ -397,7 +442,11 @@
     $u('updNotes').hidden = !(d.available && L.notes); $u('updNotes').textContent = L.notes || '';
     $u('updApply').hidden = !d.available; $u('updApply').textContent = `Güncellemeyi yükle (${L.tag || ''})`;
     const s = d.state || {};
-    if (ST[s.state] && Date.now() / 1000 - (s.time || 0) < 900) { msg(ST[s.state] + (s.message ? ' · ' + s.message : ''), 'run'); startPoll(); }
+    const overlayOpen = !$u('updOverlay').hidden;
+    if (ST[s.state] && Date.now() / 1000 - (s.time || 0) < 900) {
+      msg(ST[s.state], 'run'); ovShow(); stage(s.state); startPoll();
+    } else if (overlayOpen && !finished && s.state === 'done') ovDone(s.message || 'Güncelleme tamamlandı');
+    else if (overlayOpen && !finished && s.state === 'failed') ovFail(s.message || 'Güncelleme tamamlanamadı');
     else if (s.state === 'failed' && !s.ack) msg(s.message, 'err');
     else if (s.state === 'done' && !s.ack && Date.now() / 1000 - (s.time || 0) < 86400) msg(s.message, 'ok');
     else if (!d.available && L.tag) msg('Volnetup güncel.', 'ok');
@@ -409,10 +458,9 @@
     if (polling) return;
     polling = setInterval(async () => {
       try { const d = await api('/api/update'); render(d);
-        if (!ST[(d.state || {}).state]) { clearInterval(polling); polling = null; $u('updApply').disabled = false;
-          if ((d.state || {}).state === 'done') setTimeout(() => location.reload(), 2500); } }
-      catch (e) { msg('Uygulama yeniden başlatılıyor, bekleniyor...', 'run'); }
-    }, 4000);
+        if (!ST[(d.state || {}).state]) { clearInterval(polling); polling = null; $u('updApply').disabled = false; } }
+      catch (e) { if (!finished) stage('restarting', ST.restarting); }     // the app is down while it restarts
+    }, 3000);
   }
   $u('updCheck').onclick = async () => {
     if (busy) return; busy = true; $u('updCheck').disabled = true; msg('GitHub kontrol ediliyor...', 'run');
@@ -423,7 +471,7 @@
   $u('updApply').onclick = async () => {
     if (!confirm('Güncelleme kurulsun mu? Uygulama birkaç dakika erişilemez olacak.')) return;
     $u('updApply').disabled = true;
-    try { await api('/api/update/apply', {method: 'POST', body: {}}); msg(ST.starting, 'run'); startPoll(); }
+    try { await api('/api/update/apply', {method: 'POST', body: {}}); ovShow(); stage('starting'); startPoll(); }
     catch (e) { msg(e.message, 'err'); $u('updApply').disabled = false; }
   };
   load();

@@ -1884,4 +1884,9 @@ EN = {
     'Eski snapshot (7 gün)': 'Old snapshot (7 days)',
     'Büyük snapshot (50 GB)': 'Large snapshot (50 GB)',
     'Lisans': 'Licence',
+    'Sistem güncelleniyor ve uygulama yeniden başlatılıyor': 'The system is being updated and the application is restarting',
+    'Lütfen bu sayfayı kapatmayın. Güncelleme bitince giriş ekranına yönlendirileceksiniz.': 'Please do not close this page. When the update finishes you will be redirected to the sign-in page.',
+    ' · Giriş ekranına yönlendiriliyorsunuz...': ' · Redirecting to the sign-in page...',
+    'Güncelleme tamamlandı': 'Update completed',
+    'Güncelleme tamamlanamadı': 'The update could not be completed',
 }
