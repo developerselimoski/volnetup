@@ -1,0 +1,237 @@
+{% extends "base.html" %}
+{% from "_macros.html" import power %}
+{% block title %}{{ vm.name }}{% endblock %}
+{% block content %}
+{% set can_op = current_user.can('operator') %}
+<div class="topline">
+  <h1>{{ vm.name }}</h1>
+  <span>{{ power(vm.power_state) }}</span>
+  {% if not vm.present %}<span class="badge b-crit">vCenter'da artık yok</span>{% endif %}
+  <span class="spacer"></span>
+  {% if not vm.is_template %}<a class="btn opb op-blue" href="{{ url_for('vm_monitor_page', moid=vm.moid) }}"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg> VM içi izleme</a>{% endif %}
+  {% if can_op and vm.present and not vm.is_template %}
+  <div class="btns" id="ops">
+    {% if vm.power_state != 'poweredOn' %}
+      <button class="btn opb op-green" data-a="power_on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12-7.5z" class="fl"/></svg> Aç</button>
+    {% else %}
+      <button class="btn opb op-red" data-a="shutdown_guest" data-c="İşletim sistemi düzgün kapatılsın mı? (VMware Tools gerekir)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5" class="fl"/></svg> Kapat (OS)</button>
+      <button class="btn opb op-yellow" data-a="reboot_guest" data-c="İşletim sistemi yeniden başlatılsın mı? (VMware Tools gerekir)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg> Yeniden başlat (OS)</button>
+      <button class="btn opb op-darkred" data-a="power_off" data-c="VM ZORLA kapatılacak (fişini çekmek gibi). Emin misiniz?"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v9"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/></svg> Kapat (zorla)</button>
+      <button class="btn opb op-orange" data-a="reset" data-c="VM ZORLA resetlenecek. Emin misiniz?"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7z" class="fl"/></svg> Reset</button>
+      <button class="btn opb op-gray" data-a="suspend" data-c="VM askıya alınsın mı?"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1" class="fl"/><rect x="14" y="5" width="4" height="14" rx="1" class="fl"/></svg> Askıya al</button>
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+
+<div class="grid g2">
+  <div class="card">
+    <h2>Bilgiler</h2>
+    <div class="kv">
+      {% if MULTI_VC %}<div>vCenter</div><div>{{ VCS.get(vm.vcenter_id, '-') }}</div>{% endif %}
+      <div>Host</div><div>{% if vm.host_moid %}<a href="{{ url_for('host_page', moid=vm.host_moid) }}">{{ vm.host_name }}</a>{% else %}-{% endif %}</div>
+      <div>İşletim sistemi</div><div>{{ vm.guest_os or '-' }}</div>
+      <div>IP adresi</div><div>{{ vm.ip or '-' }}</div>
+      <div>vCPU / RAM</div><div>{{ vm.num_cpu }} vCPU · {{ ((vm.mem_mb or 0) / 1024)|num(1) }} GB</div>
+      <div>Disk (kullanılan / ayrılmamış)</div><div>{{ vm.committed_gb|num(1) }} GB / {{ vm.uncommitted_gb|num(1) }} GB</div>
+      <div>VMware Tools</div><div>{{ {'guestToolsRunning':'Çalışıyor','guestToolsNotRunning':'Çalışmıyor'}.get(vm.tools_status, vm.tools_status or '-') }}</div>
+      <div>vCenter ID</div><div class="muted">{{ vm.moid }}</div>
+      {% if vm.annotation %}<div>Not</div><div class="wrap">{{ vm.annotation }}</div>{% endif %}
+      <div>Envanter güncelleme</div><div>{{ vm.updated_at|local }}</div>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Anlık değerler <span class="muted small" style="font-weight:400">{% if m %}({{ m.ts|local('%H:%M:%S') }}){% endif %}</span></h2>
+    {% if m %}
+    <div class="kv">
+      {% for c, d, u in [('cpu_pct',1,'%'),('cpu_mhz',0,'MHz'),('ready_pct',2,'%'),('costop_pct',2,'%'),('mem_pct',1,'%'),('mem_active_mb',0,'MB'),('mem_consumed_mb',0,'MB'),('balloon_mb',0,'MB'),('swapped_mb',0,'MB'),('disk_read_kbps',0,'KB/s'),('disk_write_kbps',0,'KB/s'),('disk_read_iops',0,''),('disk_write_iops',0,''),('disk_lat_ms',1,'ms'),('net_rx_kbps',0,'KB/s'),('net_tx_kbps',0,'KB/s')] %}
+        <div>{{ LABELS.vm[c] }}</div><div>{{ m[c]|num(d) }} {{ u if m[c] is not none }}</div>
+      {% endfor %}
+    </div>
+    {% else %}<p class="muted">VM kapalı ya da henüz veri yok.</p>{% endif %}
+  </div>
+</div>
+
+{% if not vm.is_template %}
+<div class="card">
+  <div class="topline" style="margin-bottom:10px"><h2 style="margin:0">Snapshot'lar</h2><span class="spacer"></span>
+    {% if can_op and vm.present %}<button class="btn" id="snapNew">Yeni snapshot</button>{% endif %}</div>
+  <div id="snaps" class="muted">Yükleniyor...</div>
+</div>
+{% endif %}
+
+{% if not vm.is_template %}
+<div class="card" id="alarmCard">
+  <div class="topline" style="margin-bottom:10px"><h2 style="margin:0">Alarm ayarları</h2><span class="spacer"></span>
+    {% if current_user.can('admin') %}<button class="btn p" id="al_save">Kaydet</button>{% endif %}</div>
+  <div class="form-row" style="grid-template-columns:max-content 1fr;align-items:end;gap:24px">
+    <label class="check" style="white-space:nowrap;padding-bottom:8px"><input type="checkbox" id="al_muted" style="width:auto"> Bu VM için hiç alarm üretme</label>
+    <div><label>Bu VM'in alarmlarını ayrıca şu adreslere gönder (virgülle ayırın; genel alıcılara her zaman gider)</label>
+      <input id="al_mail" placeholder="erp-ekibi@firma.com, ali@firma.com" style="width:100%"></div>
+  </div>
+  <table>
+    <thead><tr><th style="width:70px">Uygula</th><th>Kural</th><th>Koşul (varsayılan)</th><th>Süre</th><th>Seviye</th><th>Bu VM'e özel eşik</th><th>Kapsam</th></tr></thead>
+    <tbody id="al_rows"><tr><td colspan="7" class="muted">Yükleniyor...</td></tr></tbody>
+  </table>
+  <p class="muted small" style="margin-bottom:0">"Uygula" işaretini kaldırırsan bu kural bu VM için çalışmaz. Özel eşik boşsa kuralın varsayılan eşiği kullanılır. Kuralın kendisi Alarmlar sayfasından düzenlenir.</p>
+</div>
+{% endif %}
+
+<div class="topline"><h2 style="margin:0">Performans</h2><div class="seg" id="range"></div><span class="spacer"></span><span class="muted small" id="res"></span></div>
+<div class="grid g2" id="charts"></div>
+
+<div class="card" style="margin-top:16px">
+  <h2>Alarm geçmişi</h2>
+  <table>
+    <thead><tr><th>Seviye</th><th>Kural</th><th class="r">İlk değer</th><th class="r">Son değer</th><th>Başlangıç</th><th>Bitiş</th></tr></thead>
+    <tbody>
+    {% for a in alarms %}
+      <tr><td><span class="badge {{ 'b-crit' if a.severity=='critical' else 'b-warn' }}">{{ SEVERITY[a.severity] }}</span></td>
+        <td>{{ a.rule_name }}</td><td class="r">{{ a.value|num(2) }}</td><td class="r">{{ a.cur_value|num(2) }}</td>
+        <td>{{ a.started_at|local }}</td><td>{% if a.resolved_at %}{{ a.resolved_at|local }}{% else %}<span class="badge b-crit">devam ediyor</span>{% endif %}</td></tr>
+    {% else %}<tr><td colspan="6" class="muted">Alarm kaydı yok</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div class="modal-bg" id="snapModal"><div class="modal">
+  <h2>Yeni snapshot</h2>
+  <div class="row"><label>Ad</label><input type="text" id="sn_name" maxlength="80"></div>
+  <div class="row"><label>Açıklama</label><textarea id="sn_desc" rows="2"></textarea></div>
+  <div class="row"><label class="check"><input type="checkbox" id="sn_mem"> Belleği dahil et (VM açıkken; daha uzun sürer)</label></div>
+  <div class="row"><label class="check"><input type="checkbox" id="sn_q"> Dosya sistemini dondur (quiesce, VMware Tools gerekir)</label></div>
+  <div class="btns" style="justify-content:flex-end;margin-top:14px"><button class="btn" id="sn_cancel">Vazgeç</button><button class="btn p" id="sn_ok">Snapshot al</button></div>
+</div></div>
+{% endblock %}
+{% block scripts %}
+<script>
+const MOID = {{ vm.moid|tojson }}, CAN_OP = {{ 'true' if can_op else 'false' }};
+document.getElementById('range').innerHTML = rangeButtons();
+new MetricCharts({
+  el: document.getElementById('charts'), url: `/api/vm/${encodeURIComponent(MOID)}/metrics`,
+  rangeEl: document.getElementById('range'), labels: {{ LABELS.vm|tojson }},
+  onMeta: d => document.getElementById('res').textContent = `Çözünürlük: ${d.resolution} · ${d.ts.length} nokta`,
+  groups: [
+    {title: 'CPU (%)', cols: ['cpu_pct', 'ready_pct', 'costop_pct'], d: 2},
+    {title: 'CPU (MHz)', cols: ['cpu_mhz'], d: 0},
+    {title: 'RAM (MB)', cols: ['mem_active_mb', 'mem_consumed_mb', 'balloon_mb', 'swapped_mb'], d: 0},
+    {title: 'RAM kullanımı (%)', cols: ['mem_pct'], d: 1},
+    {title: 'Disk throughput (KB/s)', cols: ['disk_read_kbps', 'disk_write_kbps'], d: 0},
+    {title: 'Disk IOPS', cols: ['disk_read_iops', 'disk_write_iops'], d: 0},
+    {title: 'Disk gecikmesi (ms)', cols: ['disk_lat_ms'], d: 1},
+    {title: 'Ağ (KB/s)', cols: ['net_rx_kbps', 'net_tx_kbps'], d: 0},
+  ],
+});
+
+async function waitTask(task, label) {
+  for (let i = 0; i < 180; i++) {
+    await new Promise(r => setTimeout(r, 2000));
+    let t;
+    try { t = await api(`/api/task/${task}`); } catch (e) { toast(e.message, true); return false; }
+    if (t.state === 'success') { toast(`${label}: tamamlandı`); return true; }
+    if (t.state === 'error') { toast(`${label}: HATA - ${t.error}`, true); return false; }
+    toast(`${label}: devam ediyor${t.progress ? ' %' + t.progress : ''}...`);
+  }
+  return false;
+}
+async function act(action, extra, label) {
+  try {
+    const r = await api(`/api/vm/${encodeURIComponent(MOID)}/action`, {method: 'POST', body: Object.assign({action}, extra || {})});
+    if (r.task) { const ok = await waitTask(r.task, label); return ok; }
+    toast(`${label}: komut gönderildi`);
+    return true;
+  } catch (e) { toast(`${label}: ${e.message}`, true); return false; }
+}
+document.querySelectorAll('#ops button').forEach(b => b.onclick = async () => {
+  if (b.dataset.c && !confirm(b.dataset.c)) return;
+  if (!b.dataset.c && !confirm(`"${b.textContent.trim()}" işlemi uygulansın mı?`)) return;
+  document.querySelectorAll('#ops button').forEach(x => x.disabled = true);
+  await act(b.dataset.a, null, b.textContent);
+  setTimeout(() => location.reload(), 6000);
+});
+
+async function loadSnaps() {
+  const el = document.getElementById('snaps');
+  if (!el) return;
+  let d;
+  try { d = await api(`/api/vm/${encodeURIComponent(MOID)}/snapshots`); }
+  catch (e) { el.innerHTML = `<span class="hot-c">${esc(e.message)}</span>`; return; }
+  if (!d.snapshots.length) { el.innerHTML = 'Snapshot yok.'; return; }
+  el.classList.remove('muted');
+  el.innerHTML = `<table><thead><tr><th>Ad</th><th>Açıklama</th><th>Oluşturulma</th><th>Durum</th>${CAN_OP ? '<th></th>' : ''}</tr></thead><tbody>${
+    d.snapshots.map(s => `<tr><td style="padding-left:${8 + s.depth * 18}px">${s.depth ? '└ ' : ''}${esc(s.name)}${s.current ? ' <span class="badge b-ok">şu an</span>' : ''}</td>
+      <td class="wrap muted">${esc(s.description || '')}</td><td>${s.created ? fmtFull(Date.parse(s.created)) : '-'}</td>
+      <td>${s.state === 'poweredOn' ? 'Bellek dahil' : 'Disk'}${s.quiesced ? ', quiesce' : ''}</td>
+      ${CAN_OP ? `<td class="r"><div class="btns" style="justify-content:flex-end">
+        <button class="btn sm" data-rev="${esc(s.id)}" data-n="${esc(s.name)}">Geri dön</button>
+        <button class="btn sm d" data-del="${esc(s.id)}" data-n="${esc(s.name)}">Sil</button></div></td>` : ''}</tr>`).join('')}</tbody></table>`;
+  el.querySelectorAll('[data-rev]').forEach(b => b.onclick = async () => {
+    if (!confirm(`VM "${b.dataset.n}" snapshot'ına geri döndürülecek. Snapshot'tan sonraki tüm değişiklikler kaybolur. Emin misiniz?`)) return;
+    b.disabled = true;
+    await act('snapshot_revert', {snapshot_id: b.dataset.rev, snapshot_name: b.dataset.n}, 'Snapshot\'a dönüş');
+    loadSnaps();
+  });
+  el.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
+    if (!confirm(`"${b.dataset.n}" snapshot'ı silinecek (diskler birleştirilir). Emin misiniz?`)) return;
+    b.disabled = true;
+    await act('snapshot_delete', {snapshot_id: b.dataset.del, snapshot_name: b.dataset.n}, 'Snapshot silme');
+    loadSnaps();
+  });
+}
+loadSnaps();
+
+const modal = document.getElementById('snapModal');
+const nb = document.getElementById('snapNew');
+if (nb) {
+  nb.onclick = () => {
+    const d = new Date(), p = n => String(n).padStart(2, '0');
+    document.getElementById('sn_name').value = `vmmon-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`;
+    modal.classList.add('show');
+  };
+  document.getElementById('sn_cancel').onclick = () => modal.classList.remove('show');
+  document.getElementById('sn_ok').onclick = async () => {
+    const name = document.getElementById('sn_name').value.trim();
+    if (!name) { toast('Snapshot adı gerekli', true); return; }
+    modal.classList.remove('show');
+    await act('snapshot_create', {name, description: document.getElementById('sn_desc').value,
+      memory: document.getElementById('sn_mem').checked, quiesce: document.getElementById('sn_q').checked}, 'Snapshot');
+    loadSnaps();
+  };
+}
+
+const IS_ADMIN = {{ 'true' if current_user.can('admin') else 'false' }};
+let AL = null;
+async function loadAlarmSettings() {
+  const body = document.getElementById('al_rows');
+  if (!body) return;
+  try { AL = await api(`/api/vm/${encodeURIComponent(MOID)}/alarm-settings`); }
+  catch (e) { body.innerHTML = `<tr><td colspan="7" class="hot-c">${esc(e.message)}</td></tr>`; return; }
+  document.getElementById('al_muted').checked = AL.muted;
+  document.getElementById('al_mail').value = AL.extra_emails;
+  ['al_muted', 'al_mail'].forEach(id => document.getElementById(id).disabled = !IS_ADMIN);
+  const dis = IS_ADMIN ? '' : 'disabled';
+  body.innerHTML = AL.rules.map((r, i) => `<tr class="${r.enabled ? '' : 'muted'}">
+    <td><input type="checkbox" class="al_ap" data-i="${i}" ${r.apply ? 'checked' : ''} ${dis}></td>
+    <td>${esc(r.name)}${r.enabled ? '' : ' <span class="badge b-off">kural pasif</span>'}</td>
+    <td>${esc(r.metric)} ${esc(r.op)} ${fmt(r.threshold, 2)}</td><td>${r.duration_min} dk</td>
+    <td><span class="badge ${r.severity === 'critical' ? 'b-crit' : 'b-warn'}">${r.severity === 'critical' ? 'Kritik' : 'Uyarı'}</span></td>
+    <td><input class="al_th" data-i="${i}" value="${r.own_threshold ?? ''}" placeholder="${esc(fmt(r.threshold, 2))}" style="width:90px" ${dis}></td>
+    <td class="small muted">${r.scope === 'selected' ? 'Seçili VM\'ler' : 'Tüm VM\'ler'}</td></tr>`).join('')
+    || '<tr><td colspan="7" class="muted">VM için tanımlı kural yok.</td></tr>';
+  document.getElementById('alarmCard').style.opacity = AL.muted ? .75 : 1;
+}
+const alSave = document.getElementById('al_save');
+if (alSave) alSave.onclick = async () => {
+  const rules = AL.rules.map((r, i) => {
+    const th = document.querySelector(`.al_th[data-i="${i}"]`).value.trim();
+    return {id: r.id, apply: document.querySelector(`.al_ap[data-i="${i}"]`).checked, own_threshold: th === '' ? null : th};
+  });
+  try {
+    await api(`/api/vm/${encodeURIComponent(MOID)}/alarm-settings`, {method: 'POST', body: {
+      muted: document.getElementById('al_muted').checked, extra_emails: document.getElementById('al_mail').value, rules}});
+    toast('Alarm ayarları kaydedildi'); loadAlarmSettings();
+  } catch (e) { toast(e.message, true); }
+};
+loadAlarmSettings();
+</script>
+{% endblock %}

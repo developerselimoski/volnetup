@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="{{ LANG }}">
+{% from "_flags.html" import langsw with context %}
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Giriş · Volnetup</title>
+<script>(function(){let t=null;try{t=localStorage.getItem('vmmonTheme')}catch(e){}if(!t)t=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.dataset.theme=t})();</script>
+<link rel="icon" href="{{ url_for('static', filename='favicon.ico') }}" sizes="any">
+<link rel="apple-touch-icon" href="{{ url_for('static', filename='apple-touch-icon.png') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+</head>
+<body>
+<a class="corp" href="https://volansyazilim.com" target="_blank" rel="noopener" title="volansyazilim.com"><img src="{{ url_for('static', filename='volans.png') }}" alt="Volans Yazılım"></a>
+{{ langsw('login-lang', request.full_path) }}
+<div class="login">
+  <form class="card" method="post">
+    <img class="logo" src="{{ url_for('static', filename='login-monitor.png') }}" alt="">
+    <h1 style="margin-bottom:4px">Volnetup</h1>
+    <p class="sub"><b>Monitoring</b> Tool</p>
+    {% with msgs = get_flashed_messages(with_categories=true) %}
+      {% for cat, m in msgs|unique(attribute='1') %}<div class="flash {{ cat }}">{{ m }}</div>{% endfor %}
+    {% endwith %}
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <label>Kullanıcı adı</label>
+    <input name="username" autocomplete="username" autofocus required>
+    <label>Şifre</label>
+    <input name="password" type="password" autocomplete="current-password" required>
+    <label class="remember"><input type="checkbox" name="remember" value="1"> Beni hatırla <span>(7 gün)</span></label>
+    <button class="btn p" style="width:100%">Giriş yap</button>
+  </form>
+</div>
+</body>
+</html>

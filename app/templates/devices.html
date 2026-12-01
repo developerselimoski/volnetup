@@ -1,0 +1,140 @@
+{% extends "base.html" %}
+{% from "_devicons.html" import dev_icon_js %}
+{% block title %}{{ "Favoriler" if fav_only else "Cihazlar" }}{% endblock %}
+{% block content %}
+{% if fav_only %}
+<div class="topline"><h1><span class="fav-star on" aria-hidden="true">★</span> Favoriler</h1></div>
+<h2 style="margin-top:6px">Favori sanal makineler</h2>
+{% include "_favvms_table.html" %}
+<h2 style="margin-top:22px">Favori cihazlar</h2>
+{% endif %}
+<div class="topline">
+  {% if not fav_only %}<h1>Cihazlar</h1>{% endif %}
+  <input id="q" placeholder="Ad, adres, tür veya konum ara..." style="width:260px">
+  <select id="ftype"><option value="">Tüm türler</option></select>
+  <select id="fst"><option value="">Tüm durumlar</option><option value="crit">Kritik</option><option value="warn">Uyarı</option><option value="ok">Normal</option><option value="off">İzleme kapalı</option></select>
+  <button type="button" class="btn sm" data-export="#t" data-title="Cihazlar">Excel'e aktar</button>
+  <span class="spacer"></span>
+  <span class="muted small" id="cnt"></span>
+  {% if current_user.can('admin') and not fav_only %}<a class="btn p" href="{{ url_for('device_wizard') }}">+ Cihaz ekle</a>{% endif %}
+</div>
+<div class="card" style="padding:0" id="tcard">
+  <div class="tablewrap">
+  <table id="t">
+    <thead><tr>
+      <th class="sort c" data-k="fav" data-noexport title="Favori">★</th><th class="sort" data-k="rank">Durum</th><th class="sort" data-k="name">Ad</th><th class="sort" data-k="dtype">Tür</th>
+      <th class="sort" data-k="address">Adres</th><th class="sort" data-k="location">Konum</th><th data-noexport>Erişim</th>
+      <th class="sort" data-k="n_checks">Kontroller</th><th class="sort r" data-k="alarms">Alarm</th>
+      <th class="sort" data-k="uptime">Çalışma süresi</th><th class="sort" data-k="last_run">Son kontrol</th><th data-noexport></th>
+    </tr></thead>
+    <tbody><tr><td colspan="12" class="muted">Yükleniyor...</td></tr></tbody>
+  </table>
+  </div>
+</div>
+{% if fav_only %}<div class="card muted" id="favEmpty" style="display:none">Henüz favori cihaz yok. Favori eklemek için <a href="{{ url_for('devices_page') }}">Cihazlar</a> listesindeki <span class="fav-star">☆</span> işaretine basın.</div>{% endif %}
+<div class="card dv-empty" id="empty" style="display:none">
+  <span class="dv-ico"><svg viewBox="0 0 24 24"><rect x="2" y="13" width="20" height="7" rx="2"/><path d="M6 16.5h.01M10 16.5h.01M12 13V9"/><path d="M8.5 7.5a5 5 0 0 1 7 0M6 5a8.5 8.5 0 0 1 12 0"/></svg></span>
+  <h2 style="margin:0 0 6px">Henüz cihaz eklenmedi</h2>
+  <p class="muted" style="margin:0 0 16px">Firewall, switch, yazıcı, UPS gibi ağ cihazlarını ekleyip ping, port, web arayüzü ve SNMP ile izleyebilirsiniz.</p>
+  {% if current_user.can('admin') %}<a class="btn p" href="{{ url_for('device_wizard') }}">+ İlk cihazı ekle</a>{% endif %}
+</div>
+<p class="muted small" id="foot"></p>
+{% endblock %}
+{% block scripts %}
+<script>
+{{ dev_icon_js() }}
+const $ = id => document.getElementById(id);
+const FAV_ONLY = {{ 'true' if fav_only else 'false' }};
+const ADMIN = {{ 'true' if current_user.can('admin') else 'false' }};
+const RANK = {crit: 5, warn: 4, unknown: 3, pending: 2, ok: 1, off: 0};
+const ST_TXT = {crit: 'Kritik', warn: 'Uyarı', unknown: 'Bilinmiyor', pending: 'Bekliyor', ok: 'Normal', off: 'İzleme kapalı'};
+let DEV = [], sortK = 'rank', sortDir = -1;
+if (!FAV_ONLY) try { const s = JSON.parse(localStorage.getItem('devfilter') || '{}');
+  ['q', 'fst'].forEach(k => { if (s[k] !== undefined) $(k).value = s[k]; }); } catch (e) {}
+
+function counts(c) {
+  const out = [];
+  if (c.crit) out.push(`<span class="badge b-crit">${c.crit} kritik</span>`);
+  if (c.warn) out.push(`<span class="badge b-warn">${c.warn} uyarı</span>`);
+  if (c.ok) out.push(`<span class="badge b-ok">${c.ok} normal</span>`);
+  const u = (c.unknown || 0) + (c.pending || 0);
+  if (u) out.push(`<span class="badge">${u} bilinmiyor</span>`);
+  return out.join(' ') || '<span class="muted">-</span>';
+}
+function render() {
+  const q = $('q').value.trim().toLocaleLowerCase('tr'), ft = $('ftype').value, fs = $('fst').value;
+  if (!FAV_ONLY) try { localStorage.setItem('devfilter', JSON.stringify({q: $('q').value, fst: fs})); } catch (e) {}
+  const ALL = FAV_ONLY ? DEV.filter(d => d.fav) : DEV;
+  let rows = ALL.filter(d => (!q || [d.name, d.address, d.dtype, d.location, d.sysname].join(' ').toLocaleLowerCase('tr').includes(q))
+    && (!ft || d.dtype === ft) && (!fs || (d.worst || 'pending') === fs || (fs === 'ok' && d.worst === null)));
+  rows.forEach(d => { d.rank = RANK[d.worst || 'pending']; d.favn = d.fav ? 1 : 0; });
+  rows.sort((a, b) => {
+    const sk = sortK === 'fav' ? 'favn' : sortK;
+    let x = a[sk], y = b[sk];
+    if (x === y) return a.name.localeCompare(b.name, 'tr');
+    if (x === null || x === undefined) return 1; if (y === null || y === undefined) return -1;
+    return (typeof x === 'string' ? x.localeCompare(y, 'tr') : x - y) * sortDir;
+  });
+  $('cnt').textContent = `${rows.length} / ${ALL.length} cihaz`;
+  $('tcard').style.display = ALL.length ? '' : 'none';
+  $('empty').style.display = DEV.length || FAV_ONLY ? 'none' : '';
+  if (FAV_ONLY) $('favEmpty').style.display = ALL.length ? 'none' : '';
+  document.querySelector('#t tbody').innerHTML = rows.map(d => {
+    const st = d.worst || 'pending';
+    const acc = [d.snmp !== 'none' ? `<span class="dv-acc">SNMP v${esc(d.snmp)}</span>` : '', d.ssh ? '<span class="dv-acc">SSH</span>' : '',
+                 d.web ? '<span class="dv-acc">Web</span>' : ''].join('');
+    return `<tr>
+      <td class="c"><button type="button" class="fav-star${d.fav ? ' on' : ''}" data-fav="${d.id}" title="${d.fav ? 'Favorilerden çıkar' : 'Favorilere ekle'}" aria-pressed="${d.fav}">${d.fav ? '★' : '☆'}</button></td>
+      <td data-v="${st}"><span class="dv-dot ${st}"></span> <span class="small">${ST_TXT[st]}</span></td>
+      <td><div class="dv-name">${devIcon(d.dtype)}<div><a href="/devices/${d.id}"><b>${esc(d.name)}</b></a>${d.sysname && d.sysname !== d.name ? `<div class="muted small">${esc(d.sysname)}</div>` : ''}</div></div></td>
+      <td>${esc(d.dtype)}</td><td>${esc(d.address)}</td><td>${esc(d.location || '')}</td><td>${acc || '<span class="muted small">Ping</span>'}</td>
+      <td data-v="${d.n_checks}">${d.enabled ? counts(d.counts) : '<span class="badge b-off">kapalı</span>'}</td>
+      <td class="r">${d.alarms ? `<span class="badge b-crit">${d.alarms}</span>` : '<span class="muted">0</span>'}</td>
+      <td>${esc(d.uptime || '-')}</td>
+      <td data-v="${d.last_run || ''}" title="${d.last_error ? esc(d.last_error) : ''}">${d.last_run ? fmtTime(d.last_run, true) : '<span class="muted">bekliyor</span>'}</td>
+      <td style="white-space:nowrap">${d.web && d.web_url ? `<a class="btn sm" href="${esc(d.web_url)}" target="_blank" rel="noopener">Web arayüzü</a> ` : ''}${ADMIN ? `<a class="btn sm" href="/devices/${d.id}/edit">Düzenle</a>` : ''}</td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="12" class="muted">Filtreye uyan cihaz yok.</td></tr>';
+}
+async function load() {
+  try {
+    const r = await api('/api/devices');
+    DEV = r.devices;
+    const types = [...new Set(DEV.map(d => d.dtype))].sort((a, b) => a.localeCompare(b, 'tr'));
+    const cur = $('ftype').value;
+    $('ftype').innerHTML = '<option value="">Tüm türler</option>' + types.map(t => `<option ${t === cur ? 'selected' : ''}>${esc(t)}</option>`).join('');
+    $('foot').textContent = `Cihazlar ${r.interval} dakikada bir kontrol edilir (Ayarlar → VM içi izleme sıklığı ile aynı). Sayfa 30 saniyede bir yenilenir.`;
+    render();
+  } catch (e) { toast(e.message, true); }
+}
+document.querySelectorAll('#t th.sort').forEach(th => th.addEventListener('click', () => {
+  const k = th.dataset.k; sortDir = sortK === k ? -sortDir : (k === 'rank' || k === 'alarms' ? -1 : 1); sortK = k; render();
+}));
+$('tfv') && $('tfv').tBodies[0].addEventListener('click', async e => {
+  const b = e.target.closest('[data-vfav]');
+  if (!b) return;
+  b.disabled = true;
+  try {
+    await api(`/api/vms/${encodeURIComponent(b.dataset.vfav)}/favorite`, {method: 'POST', body: {on: false}});
+    const tr = b.closest('tr'), name = tr.querySelector('a b').textContent, tb = tr.parentNode;
+    tr.remove(); toast(`${name} favorilerden çıkarıldı`);
+    if (!tb.rows.length) location.reload();
+  } catch (x) { toast('Kaydedilemedi: ' + x.message, true); b.disabled = false; }
+});
+$('t').tBodies[0].addEventListener('click', async e => {
+  const b = e.target.closest('[data-fav]');
+  if (!b) return;
+  const d = DEV.find(x => x.id === +b.dataset.fav);
+  if (!d) return;
+  const on = !d.fav;
+  b.disabled = true;
+  try {
+    await api(`/api/devices/${d.id}/favorite`, {method: 'POST', body: {on}});
+    d.fav = on; render();
+    toast(on ? `${d.name} favorilere eklendi` : `${d.name} favorilerden çıkarıldı`);
+  } catch (x) { toast('Kaydedilemedi: ' + x.message, true); b.disabled = false; }
+});
+['q', 'ftype', 'fst'].forEach(id => $(id).addEventListener('input', render));
+load(); setInterval(load, 30000);
+</script>
+{% endblock %}

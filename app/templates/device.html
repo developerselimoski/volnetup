@@ -1,0 +1,147 @@
+{% extends "base.html" %}
+{% from "_devicons.html" import dev_icon_js %}
+{% block title %}{{ dev.name }}{% endblock %}
+{% block content %}
+{% set admin = current_user.can('admin') %}
+<div class="topline">
+  <a href="{{ url_for('devices_page') }}" class="btn sm">← Cihazlar</a>
+  <span id="ico"></span>
+  <h1 style="margin:0">{{ dev.name }}</h1>
+  <button type="button" class="fav-star{{ ' on' if fav }}" id="favBtn" data-on="{{ 1 if fav else 0 }}" title="{{ 'Favorilerden çıkar' if fav else 'Favorilere ekle' }}" aria-pressed="{{ 'true' if fav else 'false' }}">{{ '★' if fav else '☆' }}</button>
+  <span class="badge">{{ dev.dtype }}</span>
+  <span id="sumBadges"></span>
+  <span class="spacer"></span>
+  {% if dev.web_enabled and dev.web_url %}<a class="btn" href="{{ dev.web_url }}" target="_blank" rel="noopener">Web arayüzünü aç</a>{% endif %}
+  {% if current_user.can('operator') %}<button class="btn" id="runNow">Şimdi kontrol et</button>{% endif %}
+  {% if admin %}<a class="btn p" href="{{ url_for('device_wizard', did=dev.id) }}">Düzenle (sihirbaz)</a>
+  <button class="btn d" id="delBtn">Sil</button>{% endif %}
+</div>
+<p class="muted small" id="meta" style="margin:-6px 0 14px">Yükleniyor...</p>
+<div class="alertbar" id="lastErr" style="display:none"></div>
+
+<div class="grid g2">
+  <div class="card">
+    <h2>Cihaz bilgileri</h2>
+    <div class="kv" id="info"></div>
+  </div>
+  <div class="card">
+    <h2>Açık alarmlar</h2>
+    <div id="alarms" class="small muted">-</div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="topline" style="margin-bottom:10px"><h2 style="margin:0">Kontroller</h2><span class="spacer"></span>
+    <span class="muted small" id="intv"></span></div>
+  <div style="overflow:auto">
+  <table>
+    <thead><tr><th>Durum</th><th>Kontrol</th><th>Sonuç</th><th>Eşik (uyarı / kritik)</th><th>Son kontrol</th><th>Son değişiklik</th><th>Aktif</th>{% if admin %}<th></th>{% endif %}</tr></thead>
+    <tbody id="checks"><tr><td colspan="8" class="muted">Yükleniyor...</td></tr></tbody>
+  </table>
+  </div>
+  {% if admin %}<p class="muted small" style="margin-bottom:0">Yeni kontrol (arabirim, disk, port vb.) eklemek ya da erişim ayarlarını değiştirmek için <b>Düzenle (sihirbaz)</b>'ı kullanın.</p>{% endif %}
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+{{ dev_icon_js() }}
+const $ = id => document.getElementById(id);
+const ADMIN = {{ 'true' if current_user.can('admin') else 'false' }};
+const DID = {{ dev.id }};
+const CK = {{ CHECKS|tojson }};
+const ST = {ok: ['b-ok', 'Normal'], warn: ['b-warn', 'Uyarı'], crit: ['b-crit', 'Kritik'], unknown: ['', 'Bilinmiyor'], pending: ['', 'Bekliyor']};
+$('ico').innerHTML = devIcon({{ dev.dtype|tojson }});
+let editing = false;
+$('favBtn').addEventListener('click', async e => {
+  const b = e.currentTarget, on = b.dataset.on !== '1';
+  b.disabled = true;
+  try {
+    await api('/api/devices/{{ dev.id }}/favorite', {method: 'POST', body: {on}});
+    b.dataset.on = on ? '1' : '0'; b.classList.toggle('on', on); b.textContent = on ? '★' : '☆';
+    b.title = on ? 'Favorilerden çıkar' : 'Favorilere ekle'; b.setAttribute('aria-pressed', on);
+    toast(on ? {{ dev.name|tojson }} + ' favorilere eklendi' : {{ dev.name|tojson }} + ' favorilerden çıkarıldı');
+  } catch (x) { toast('Kaydedilemedi: ' + x.message, true); }
+  b.disabled = false;
+});
+
+function thrCell(c) {
+  const inv = CK[c.type] && CK[c.type].inv;
+  const noThr = ['ping', 'tcp', 'http', 'ssh', 'snmp_uptime', 'snmp_if'].includes(c.type) || (CK[c.type] && !CK[c.type].thr);
+  if (noThr) return '<span class="muted small">—</span>';
+  const unit = c.type === 'cert' ? ' gün' : c.type === 'snmp_oid' ? '' : c.type === 'nas_temp' ? ' °C' : c.type === 'ups_runtime' ? ' dk' : ' %';
+  if (!ADMIN) return `<span class="small">${inv ? '≤' : '≥'} ${fmt(c.warn, 0)} / ${fmt(c.crit, 0)}${unit}</span>`;
+  return `<span class="thr small" style="white-space:nowrap">${inv ? '≤' : '≥'} <input data-w="${c.id}" value="${c.warn ?? ''}" style="width:56px;padding:3px 6px"> / <input data-c="${c.id}" value="${c.crit ?? ''}" style="width:56px;padding:3px 6px">${unit}
+    <button class="btn sm" data-save="${c.id}">Kaydet</button></span>`;
+}
+async function load() {
+  if (editing) return;
+  let r;
+  try { r = await api(`/api/devices/${DID}`); } catch (e) { return toast(e.message, true); }
+  const d = r.device, i = r.info || {};
+  const n = {ok: 0, warn: 0, crit: 0};
+  r.checks.filter(c => c.enabled).forEach(c => { if (n[c.status] !== undefined) n[c.status]++; });
+  $('sumBadges').innerHTML = !d.enabled ? '<span class="badge b-off">İzleme kapalı</span>' :
+    (n.crit ? `<span class="badge b-crit">${n.crit} kritik</span> ` : '') + (n.warn ? `<span class="badge b-warn">${n.warn} uyarı</span> ` : '') + `<span class="badge b-ok">${n.ok} normal</span>`;
+  $('meta').textContent = (r.last_run ? `Son kontrol: ${fmtFull(r.last_run)}` : 'Henüz kontrol edilmedi') + (r.run_now ? ' · kontrol sırada, birkaç saniye içinde yenilenir' : '');
+  $('intv').textContent = `${r.interval} dakikada bir kontrol edilir`;
+  $('lastErr').style.display = r.last_error ? '' : 'none';
+  $('lastErr').textContent = r.last_error ? 'SNMP: ' + r.last_error : '';
+  const acc = [d.ping_enabled ? 'Ping' : '', d.ssh_enabled ? `SSH (port ${d.ssh_port})` : '', d.web_enabled ? 'Web' : ''].filter(Boolean).join(' · ') || '-';
+  const snmp = d.snmp_version === 'none' ? 'Yok' : d.snmp_version === '3' ? `v3 (${esc(d.snmp_user || '')}${d.snmp_auth_proto ? ', ' + esc(d.snmp_auth_proto) : ''}${d.snmp_priv_proto ? '/' + esc(d.snmp_priv_proto) : ''})` : `v${esc(d.snmp_version)}`;
+  $('info').innerHTML = `<div>Adres</div><div>${esc(d.address)}</div><div>Tür</div><div>${esc(d.dtype)}</div>
+    <div>Konum</div><div>${esc(d.location || i.location || '-')}</div>
+    <div>Erişim</div><div>${acc}</div><div>Kimlik bilgisi</div><div>${d.has_creds ? esc(d.cred_user) : 'Yok'}</div><div>SNMP</div><div>${snmp}</div>
+    ${i.name ? `<div>Sistem adı</div><div>${esc(i.name)}</div>` : ''}
+    ${i.uptime_text ? `<div>Çalışma süresi</div><div>${esc(i.uptime_text)}</div>` : ''}
+    ${i.descr ? `<div>Sistem tanımı</div><div class="small">${esc(i.descr)}</div>` : ''}
+    ${d.web_enabled && d.web_url ? `<div>Web arayüzü</div><div><a href="${esc(d.web_url)}" target="_blank" rel="noopener">${esc(d.web_url)}</a></div>` : ''}
+    ${d.notes ? `<div>Not</div><div>${esc(d.notes)}</div>` : ''}`;
+  $('alarms').innerHTML = r.alarms.length ? r.alarms.map(a => `<div style="margin-bottom:6px"><span class="badge ${a.severity === 'critical' ? 'b-crit' : 'b-warn'}">${a.severity === 'critical' ? 'Kritik' : 'Uyarı'}</span>
+     <b style="color:var(--text)">${esc(a.title)}</b> · ${esc(a.detail || '')} <span class="muted">(${fmtFull(a.started)})</span></div>`).join('') : 'Açık alarm yok.';
+  $('checks').innerHTML = r.checks.map(c => {
+    const s = c.enabled ? (ST[c.status] || ST.unknown) : ['b-off', 'Kapalı'];
+    return `<tr${c.enabled ? '' : ' style="opacity:.6"'}><td><span class="badge ${s[0]}">${s[1]}</span></td><td><b>${esc(c.title)}</b></td>
+      <td class="wrap">${esc(c.message || '-')}</td><td>${thrCell(c)}</td>
+      <td class="small">${c.last_run ? fmtTime(c.last_run, true) : '-'}</td><td class="small">${c.last_change ? fmtTime(c.last_change, true) : '-'}</td>
+      <td><input type="checkbox" data-en="${c.id}" ${c.enabled ? 'checked' : ''} ${ADMIN ? '' : 'disabled'}></td>
+      ${ADMIN ? `<td><button class="btn sm d" data-del="${c.id}" title="Kontrolü sil">Sil</button></td>` : ''}</tr>`;
+  }).join('') || '<tr><td colspan="8" class="muted">Kontrol yok.</td></tr>';
+  window._checks = r.checks;
+}
+$('checks').addEventListener('focusin', e => { if (e.target.matches('input[data-w],input[data-c]')) editing = true; });
+$('checks').addEventListener('focusout', () => setTimeout(() => { editing = !!document.activeElement.closest?.('#checks input[data-w],#checks input[data-c]'); }, 0));
+$('checks').addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  try {
+    if (b.dataset.save) {
+      const id = b.dataset.save, c = window._checks.find(x => x.id == id);
+      await api(`/api/devices/${DID}/checks/${id}`, {method: 'POST', body: {warn: document.querySelector(`[data-w="${id}"]`).value,
+        crit: document.querySelector(`[data-c="${id}"]`).value, enabled: c.enabled}});
+      editing = false; toast('Eşik kaydedildi'); load();
+    }
+    if (b.dataset.del) {
+      const c = window._checks.find(x => x.id == b.dataset.del);
+      if (!confirm(`"${c.title}" kontrolü silinsin mi?`)) return;
+      await api(`/api/devices/${DID}/checks/${c.id}/delete`, {method: 'POST'});
+      toast('Kontrol silindi'); load();
+    }
+  } catch (err) { toast(err.message, true); }
+});
+$('checks').addEventListener('change', async e => {
+  const id = e.target.dataset.en; if (!id) return;
+  const c = window._checks.find(x => x.id == id);
+  try { await api(`/api/devices/${DID}/checks/${id}`, {method: 'POST', body: {warn: c.warn ?? '', crit: c.crit ?? '', enabled: e.target.checked}}); load(); }
+  catch (err) { toast(err.message, true); }
+});
+$('runNow')?.addEventListener('click', async () => {
+  try { await api(`/api/devices/${DID}/run`, {method: 'POST'}); toast('Kontrol sıraya alındı'); setTimeout(load, 1500); setTimeout(load, 8000); }
+  catch (e) { toast(e.message, true); }
+});
+$('delBtn')?.addEventListener('click', async () => {
+  if (!confirm('Bu cihaz ve tüm kontrolleri silinsin mi? Açık alarmları kapatılır.')) return;
+  try { await api(`/api/devices/${DID}/delete`, {method: 'POST'}); location.href = '/devices'; }
+  catch (e) { toast(e.message, true); }
+});
+load(); setInterval(load, 20000);
+</script>
+{% endblock %}

@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="{{ LANG }}">
+{% from "_flags.html" import langsw with context %}
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf" content="{{ csrf_token() }}">
+<title>{% block title %}VMware İzleme{% endblock %} · Volnetup</title>
+<script>
+(function () {
+  let t = null;
+  try { t = localStorage.getItem('vmmonTheme'); } catch (e) {}
+  if (!t) t = window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  document.documentElement.dataset.theme = t;
+})();
+</script>
+<link rel="icon" href="{{ url_for('static', filename='favicon.ico') }}" sizes="any">
+<link rel="apple-touch-icon" href="{{ url_for('static', filename='apple-touch-icon.png') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+{% block head %}{% endblock %}
+<script src="{{ url_for('static', filename='chart.umd.js') }}"></script>
+</head>
+<body>
+<div class="layout">
+  <aside class="side">
+    <div class="brand">Volnetup<small>{{ vcenter }}</small></div>
+    {% set ep = request.endpoint %}
+    <nav>
+      <div class="sep">Genel</div>
+      <a href="{{ url_for('dashboard') }}" class="{{ 'active' if ep=='dashboard' }}"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg><span class="t">Panel</span></a>
+      <a href="{{ url_for('vms_page') }}" class="{{ 'active' if ep in ('vms_page','vm_page','vm_monitor_page') }}"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span class="t">Sanal Makineler</span></a>
+      <a href="{{ url_for('devices_page') }}" class="{{ 'active' if ep in ('devices_page','device_page','device_wizard') }}"><svg viewBox="0 0 24 24"><rect x="2" y="13" width="20" height="7" rx="2"/><path d="M6 16.5h.01M10 16.5h.01M12 13V9"/><path d="M8.5 7.5a5 5 0 0 1 7 0M6 5a8.5 8.5 0 0 1 12 0"/></svg><span class="t">Cihazlar</span>{% if status.dev_bad %}<span class="badge b-crit">{{ status.dev_bad }}</span>{% endif %}</a>
+      <a href="{{ url_for('favorites_page') }}" class="{{ 'active' if ep=='favorites_page' }}"><svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg><span class="t">Favoriler</span></a>
+      <a href="{{ url_for('hosts_page') }}" class="{{ 'active' if ep in ('hosts_page','host_page') }}"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.01M7 17.5h.01"/></svg><span class="t">Host'lar</span></a>
+      <a href="{{ url_for('datastores_page') }}" class="{{ 'active' if ep=='datastores_page' }}"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg><span class="t">Datastore'lar</span></a>
+      <a href="{{ url_for('reports_page') }}" class="{{ 'active' if ep=='reports_page' }}"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span class="t">Raporlar</span></a>
+      <a href="{{ url_for('alarms_page') }}" class="{{ 'active' if ep=='alarms_page' }}"><svg viewBox="0 0 24 24"><path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9"/><path d="M10 20a2 2 0 0 0 4 0"/></svg><span class="t">Alarmlar</span>
+        {% if status.open_alarms %}<span class="badge b-crit">{{ status.open_alarms }}</span>{% endif %}</a>
+      {% if current_user.can('admin') %}
+      <div class="sep">Yönetim</div>
+      <a href="{{ url_for('settings_page') }}" class="{{ 'active' if ep=='settings_page' }}"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 0 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span class="t">Ayarlar</span></a>
+      <a href="{{ url_for('users_page') }}" class="{{ 'active' if ep=='users_page' }}"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 21v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1"/><path d="M16 3.1a4 4 0 0 1 0 7.8M22 21v-1a6 6 0 0 0-4-5.7"/></svg><span class="t">Kullanıcılar</span></a>
+      <a href="{{ url_for('audit_page') }}" class="{{ 'active' if ep=='audit_page' }}"><svg viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg><span class="t">İşlem Kayıtları</span></a>
+      {% endif %}
+    </nav>
+    <div class="foot">
+      <div class="user"><span class="av"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></span>
+        <div><a href="{{ url_for('account') }}" title="Hesabım">{{ current_user.username }}</a>
+          <div style="color:#8d98ab;font-size:12px">{{ ROLES[current_user.role] }}</div></div></div>
+      <div class="acts">
+        <button type="button" id="themeBtn" title="Açık / koyu tema"><span class="ti-dark"><svg viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg> Koyu tema</span><span class="ti-light"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg> Açık tema</span></button>
+        <form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button><svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg> Çıkış</button></form>
+      </div>
+      {{ langsw() }}
+      <div style="margin-top:10px;color:#7f8ba0;font-size:12px">Son veri: {{ status.last_ok or '-' }}</div>
+    </div>
+  </aside>
+  <main class="main">
+    {% if status.error %}<div class="alertbar">Toplayıcı hatası: {{ status.error }}</div>
+    {% elif status.stale %}<div class="alertbar">Son 2 dakikadır vCenter'dan veri gelmiyor. Toplayıcı konteynerini kontrol edin: <code>docker logs vmmon-collector</code></div>
+    {% elif not status.last_ok %}<div class="alertbar" style="background:var(--info-bg);color:var(--info-fg)">Henüz veri toplanmadı. İlk toplama birkaç saniye içinde tamamlanır.</div>{% endif %}
+    {% if HOST_PENDING %}<div class="alertbar" style="background:var(--warn-bg);color:var(--warn-fg)" id="hostPend" data-deadline="{{ HOST_PENDING.deadline }}">
+      Sunucu ağ ayarı değişikliği onay bekliyor. <b id="hostPendLeft"></b> içinde onaylanmazsa eski ayarlar geri yüklenecek.
+      <a href="{{ url_for('settings_page') }}#sunucu" style="font-weight:600">Onaylamak için tıklayın</a></div>{% endif %}
+    {% if PORT_PENDING and request.endpoint != 'settings_page' %}<div class="alertbar" style="background:var(--warn-bg);color:var(--warn-fg)" id="portPend" data-deadline="{{ PORT_PENDING.deadline }}">
+      Panel portu {{ PORT_PENDING.old }} → {{ PORT_PENDING.new }} olarak değiştirildi ve onay bekliyor. <b id="portPendLeft"></b> içinde onaylanmazsa eski porta geri dönülecek.
+      <a href="{{ url_for('settings_page') }}#web" style="font-weight:600">Onaylamak için tıklayın</a></div>{% endif %}
+    {% with msgs = get_flashed_messages(with_categories=true) %}
+      {% for cat, m in msgs|unique(attribute='1') %}<div class="flash {{ cat }}">{{ m }}</div>{% endfor %}
+    {% endwith %}
+    {% block content %}{% endblock %}
+  </main>
+</div>
+<script src="{{ url_for('app_js', lang=LANG) }}"></script>
+{% include "_feedback.html" %}
+<script>
+(function () {
+  const b = document.getElementById('themeBtn');
+  if (b) b.onclick = () => {
+    const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = t;
+    try { localStorage.setItem('vmmonTheme', t); } catch (e) {}
+    location.reload();
+  };
+})();
+[['hostPend', 'hostPendLeft'], ['portPend', 'portPendLeft']].forEach(([id, oid]) => {
+  const el = document.getElementById(id); if (!el) return;
+  const dl = parseFloat(el.dataset.deadline) * 1000, out = document.getElementById(oid);
+  const tick = () => { const s = Math.max(0, Math.round((dl - Date.now()) / 1000)); out.textContent = s + ' sn'; if (s <= 0) setTimeout(() => location.reload(), 3000); };
+  tick(); setInterval(tick, 1000);
+});
+</script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

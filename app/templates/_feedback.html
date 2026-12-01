@@ -1,0 +1,74 @@
+<button type="button" class="fb-fab" id="fbOpen" title="Talep / geri bildirim gönder">
+  <svg viewBox="0 0 24 24"><path d="M4 5h16v11H8l-4 4z"/><path d="M8 9h8M8 12h5"/></svg><span>Talep</span></button>
+<div class="fb-back" id="fbBack" hidden></div>
+<aside class="fb-panel" id="fbPanel" hidden aria-label="Talep">
+  <div class="fb-head"><div><h2 style="margin:0">Talep gönder</h2><p class="muted small" style="margin:2px 0 0">Yazdıklarınız ürün ekibine gider. Teşekkürler.</p></div>
+    <span class="spacer"></span><button type="button" class="fb-x" id="fbClose" title="Kapat">×</button></div>
+  <form id="fbForm" autocomplete="on">
+    <div class="fb-2">
+      <div><label>Ad soyad *</label><input name="name" maxlength="120" autocomplete="name"></div>
+      <div><label>E-posta *</label><input name="email" type="email" maxlength="190" autocomplete="email"></div>
+    </div>
+    <label>Telefon <span class="muted">(isteğe bağlı)</span></label><input name="phone" maxlength="25" autocomplete="tel">
+    <label>Tür *</label>
+    <div class="fb-pills" data-k="category">
+      <button type="button" data-v="feature" class="on">Yeni özellik</button><button type="button" data-v="improve">İyileştirme</button>
+      <button type="button" data-v="bug">Hata</button><button type="button" data-v="question">Soru</button></div>
+    <label>Kısa başlık *</label><input name="subject" maxlength="200">
+    <label>Ne istiyorsunuz? Neden? *</label><textarea name="message" rows="6" maxlength="8000"></textarea>
+    <label>Sizin için önemi *</label>
+    <div class="fb-pills" data-k="priority">
+      <button type="button" data-v="blocker">İşimi engelliyor</button><button type="button" data-v="slows" class="on">Sık kullanıyorum, işimi yavaşlatıyor</button>
+      <button type="button" data-v="nice">Olsa güzel olur</button></div>
+    <label>Ekran görüntüsü <span class="muted">(isteğe bağlı, PNG / JPG, en fazla 1 MB)</span></label>
+    <div class="fb-file"><label class="fb-pick"><input type="file" id="fbImg" accept="image/png,image/jpeg" hidden>
+      <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/></svg>Dosya seç</label>
+      <span class="muted small" id="fbImgName">Seçilmedi</span><button type="button" class="fb-x sm" id="fbImgClr" hidden title="Kaldır">×</button></div>
+    <img id="fbPrev" class="fb-prev" hidden alt="">
+    <div class="fb-foot"><button type="button" class="btn" id="fbCancel">Vazgeç</button><button type="submit" class="btn p" id="fbSend">Gönder</button></div>
+  </form>
+</aside>
+<script>
+(function () {
+  const $f = id => document.getElementById(id), form = $f('fbForm'), MAX = 1024 * 1024;
+  let img = null, imgName = '';
+  const open = () => {
+    try { const s = JSON.parse(localStorage.getItem('fbContact') || '{}'); ['name', 'email', 'phone'].forEach(k => { if (s[k] && !form[k].value) form[k].value = s[k]; }); } catch (e) {}
+    $f('fbPanel').hidden = $f('fbBack').hidden = false; setTimeout(() => (form.name.value ? form.subject : form.name).focus(), 50);
+  };
+  const close = () => { $f('fbPanel').hidden = $f('fbBack').hidden = true; };
+  $f('fbOpen').onclick = open; $f('fbClose').onclick = $f('fbCancel').onclick = $f('fbBack').onclick = close;
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$f('fbPanel').hidden) close(); });
+  form.querySelectorAll('.fb-pills').forEach(g => g.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    g.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+  }));
+  const clearImg = () => { img = null; imgName = ''; $f('fbImg').value = ''; $f('fbImgName').textContent = 'Seçilmedi'; $f('fbImgClr').hidden = $f('fbPrev').hidden = true; };
+  $f('fbImgClr').onclick = clearImg;
+  $f('fbImg').onchange = e => {
+    const f = e.target.files[0]; if (!f) return;
+    if (!/^image\/(png|jpeg)$/.test(f.type)) { clearImg(); return toast('Ekran görüntüsü PNG ya da JPG olmalı', true); }
+    if (f.size > MAX) { clearImg(); return toast(`Dosya çok büyük: ${(f.size / 1048576).toFixed(1)} MB. Ekran görüntüsü en fazla 1 MB olabilir.`, true); }
+    const r = new FileReader();
+    r.onload = () => { img = r.result; imgName = f.name; $f('fbImgName').textContent = `${f.name} · ${Math.round(f.size / 1024)} KB`; $f('fbImgClr').hidden = false; $f('fbPrev').src = img; $f('fbPrev').hidden = false; };
+    r.readAsDataURL(f);
+  };
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const pick = k => (form.querySelector(`.fb-pills[data-k="${k}"] .on`) || {}).dataset?.v || '';
+    const body = {name: form.name.value.trim(), email: form.email.value.trim(), phone: form.phone.value.trim(), category: pick('category'),
+                  priority: pick('priority'), subject: form.subject.value.trim(), message: form.message.value.trim(),
+                  page: location.pathname + location.hash, image: img, image_name: imgName};
+    for (const [k, msg] of [['name', 'Ad soyad gerekli'], ['email', 'E-posta gerekli'], ['subject', 'Kısa başlık gerekli'], ['message', 'Açıklama gerekli']])
+      if (!body[k]) { form[k].focus(); return toast(msg, true); }
+    $f('fbSend').disabled = true; $f('fbSend').textContent = 'Gönderiliyor...';
+    try {
+      const r = await api('/api/feedback', {method: 'POST', body});
+      try { localStorage.setItem('fbContact', JSON.stringify({name: body.name, email: body.email, phone: body.phone})); } catch (x) {}
+      form.subject.value = form.message.value = ''; clearImg(); close();
+      toast(r.sent ? 'Talebiniz gönderildi. Teşekkürler.' : 'Talebiniz kaydedildi; e-posta şu an gönderilemedi (SMTP ayarlarını kontrol edin). Otomatik olarak tekrar denenecek.', !r.sent);
+    } catch (x) { toast(x.message, true); }
+    $f('fbSend').disabled = false; $f('fbSend').textContent = 'Gönder';
+  };
+})();
+</script>

@@ -1,0 +1,11 @@
+{% macro bar(pct) -%}
+{%- if pct is none or pct is undefined -%}<span class="muted">-</span>
+{%- else -%}<div class="barcell"><div class="bar"><span class="{{ 'c' if pct >= 90 else ('w' if pct >= 75 else '') }}" style="width:{{ [pct, 100]|min }}%"></span></div><b>{{ pct|num(1) }}%</b></div>
+{%- endif -%}
+{%- endmacro %}
+
+{% macro power(state) -%}
+{%- if state == 'poweredOn' -%}<span class="dot on"></span>Açık
+{%- elif state == 'suspended' -%}<span class="dot sus"></span>Askıda
+{%- else -%}<span class="dot"></span>Kapalı{%- endif -%}
+{%- endmacro %}

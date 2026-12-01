@@ -1,0 +1,25 @@
+{% from "_macros.html" import bar, power %}
+{% if favs %}
+<div class="grid g4 favgrid">
+  {% for v in favs %}{% set m = v.m %}
+  <a class="card favcard{{ ' fc-crit' if v.alarm == 2 else (' fc-warn' if v.alarm == 1 else '') }}" href="{{ url_for('vm_page', moid=v.moid) }}">
+    <div class="fc-head"><b title="{{ v.name }}">{{ v.name }}</b>
+      {% if v.alarm %}<span class="badge {{ 'b-crit' if v.alarm == 2 else 'b-warn' }}">{{ v.alarm_n }} alarm</span>{% endif %}</div>
+    <div class="fc-sub muted small">{{ power(v.power_state) }} · {{ v.host_name or '-' }}{% if v.ip %} · {{ v.ip }}{% endif %}</div>
+    {% if v.power_state == 'poweredOn' %}
+    <div class="fc-row"><span>CPU</span>{{ bar(m.cpu_pct) }}</div>
+    <div class="fc-row"><span>RAM</span>{{ bar(m.mem_pct) }}</div>
+    <div class="fc-kv">
+      <div><span>Ready</span><b class="{{ 'hot-c' if (m.ready_pct or 0) >= 10 else ('hot-w' if (m.ready_pct or 0) >= 5 else '') }}">{{ m.ready_pct|num(2) }} %</b></div>
+      <div><span>Disk gec.</span><b class="{{ 'hot-c' if (m.disk_lat_ms or 0) >= 50 else ('hot-w' if (m.disk_lat_ms or 0) >= 20 else '') }}">{{ m.disk_lat_ms|num(0) }} ms</b></div>
+      <div><span>Ağ KB/s</span><b>{{ ((m.net_rx_kbps or 0) + (m.net_tx_kbps or 0))|num(0) if m.net_rx_kbps is not none else '-' }}</b></div>
+    </div>
+    {% else %}<div class="muted small" style="margin:14px 0">VM kapalı</div>{% endif %}
+    <div class="fc-foot small">{{ v.num_cpu or '-' }} vCPU · {{ ((v.mem_mb or 0) / 1024)|num(1) }} GB
+      {% if v.mon %}<span class="badge {{ 'b-crit' if v.mon.crit else ('b-warn' if v.mon.warn else ('b-ok' if v.mon.ok == v.mon.n else 'b-off')) }}">{% if v.mon.crit %}{{ v.mon.crit }} kritik{% elif v.mon.warn %}{{ v.mon.warn }} uyarı{% else %}{{ v.mon.ok }}/{{ v.mon.n }} normal{% endif %}</span>{% endif %}</div>
+  </a>
+  {% endfor %}
+</div>
+{% else %}
+<div class="card muted">Henüz favori VM yok. Favori eklemek için <a href="{{ url_for('vms_page') }}">Sanal Makineler</a> listesindeki <span class="fav-star">☆</span> işaretine basın.</div>
+{% endif %}

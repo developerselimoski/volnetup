@@ -1,0 +1,627 @@
+{% extends "base.html" %}
+{% from "_devicons.html" import dev_icon_js %}
+{% block title %}{{ 'Cihazı düzenle' if dev else 'Cihaz ekle' }}{% endblock %}
+{% block content %}
+<div class="topline">
+  <a href="{{ url_for('device_page', did=dev.id) if dev else url_for('devices_page') }}" class="btn sm">← {{ 'Cihaz sayfası' if dev else 'Cihazlar' }}</a>
+  <h1>{{ 'Cihazı düzenle: ' ~ dev.name if dev else 'Yeni cihaz ekle' }}</h1>
+</div>
+
+<div class="card">
+  <div class="wz-steps" id="steps">
+    <div data-s="1"><b>1</b>Cihaz bilgileri</div>
+    <div data-s="2"><b>2</b>Erişim</div>
+    <div data-s="3"><b>3</b>Kimlik bilgisi &amp; SNMP</div>
+    <div data-s="4"><b>4</b>Test &amp; kontroller</div>
+    <div data-s="5"><b>5</b>Özet</div>
+  </div>
+
+  
+  <section data-p="1">
+    <label>Cihaz türü <span class="muted small">(birini seçin ya da aşağıya kendi tanımınızı yazın)</span></label>
+    <div class="types" id="types"></div>
+    <div class="form-row">
+      <div><label>Cihaz türü (tanım)</label><input id="dtype" list="dtypes" maxlength="64" placeholder="örn. Firewall, Kat 2 yazıcısı, Çekirdek switch"><datalist id="dtypes">{% for t in TYPES %}<option>{{ t }}</option>{% endfor %}</datalist></div>
+      <div><label>Cihaz adı *</label><input id="name" maxlength="128" placeholder="örn. FW-Merkez"></div>
+      <div><label>IP adresi / DNS adı *</label><input id="address" maxlength="255" placeholder="örn. 172.16.9.1"></div>
+      <div><label>Konum</label><input id="location" maxlength="255" placeholder="örn. Sistem odası, Kabin A"></div>
+    </div>
+    <div><label>Not</label><input id="notes" maxlength="1000" style="width:100%" placeholder="İsteğe bağlı açıklama"></div>
+    <label class="check" style="margin-top:12px"><input type="checkbox" id="enabled" checked> Bu cihazı izle</label>
+  </section>
+
+  
+  <section data-p="2" style="display:none">
+    <div class="wz-q">
+      <h3>Cihaz ping'e cevap veriyor mu?<span class="spacer"></span><span class="yn" data-k="ping_enabled"><button data-v="1">Evet</button><button data-v="0">Hayır</button></span></h3>
+      <p class="desc">Evet ise cihazın ağda ayakta olup olmadığı ping ile kontrol edilir.</p>
+    </div>
+    <div class="wz-q">
+      <h3>Cihaza SSH erişimi var mı?<span class="spacer"></span><span class="yn" data-k="ssh_enabled"><button data-v="1">Evet</button><button data-v="0">Hayır</button></span></h3>
+      <p class="desc">SSH portunun açık olduğu (kimlik bilgisi girilirse oturum açılabildiği) kontrol edilir.</p>
+      <div class="sub" data-show="ssh_enabled"><label>SSH portu</label><input id="ssh_port" value="22" style="width:100px"></div>
+    </div>
+    <div class="wz-q">
+      <h3>Cihazın web (yönetim) arayüzü var mı?<span class="spacer"></span><span class="yn" data-k="web_enabled"><button data-v="1">Evet</button><button data-v="0">Hayır</button></span></h3>
+      <p class="desc">Web arayüzünün yanıt verdiği ve HTTPS ise SSL sertifikasının süresi kontrol edilir.</p>
+      <div class="sub" data-show="web_enabled"><label>Web arayüzü adresi</label><input id="web_url" style="width:100%;max-width:420px" placeholder="https://172.16.9.1"></div>
+    </div>
+    <div class="wz-q">
+      <h3>İzlenecek başka TCP portu var mı?<span class="spacer"></span><span class="yn" data-k="tcp_more"><button data-v="1">Evet</button><button data-v="0">Hayır</button></span></h3>
+      <p class="desc">Örn. yazıcı için 9100, VPN için 443/10443, Telnet için 23. Port kapalıysa kritik alarm verilir.</p>
+      <div class="sub" data-show="tcp_more"><div class="btns" style="align-items:center"><input id="tcpPort" placeholder="port" style="width:100px"><button type="button" class="btn sm" id="tcpAdd">Ekle</button></div>
+        <div class="btns" id="tcpList" style="margin-top:8px"></div></div>
+    </div>
+  </section>
+
+  
+  <section data-p="3" style="display:none">
+    <div class="wz-q">
+      <h3>Cihazın yönetici kimlik bilgisi var mı?<span class="spacer"></span><span class="yn" data-k="has_creds"><button data-v="1">Evet</button><button data-v="0">Hayır</button></span></h3>
+      <p class="desc">SSH oturum testi, cihazdan internet kontrolü ve NAS (Synology/QNAP) web girişi için kullanılır. Parola şifrelenmiş olarak saklanır.</p>
+      <div class="sub" data-show="has_creds">
+        <div class="srcsel"><span class="yn" data-k="cred_src"><button data-v="saved">Ayarlar'dan seç</button><button data-v="own">Bu cihaza özel gir</button></span></div>
+        <div data-show="cred_src=saved" class="form-row" style="margin-bottom:0">
+          <div><label>Kayıtlı kimlik bilgisi {% if current_user.can('admin') %}<a href="{{ url_for('settings_page') }}#kimlik" target="_blank" class="small">(yeni ekle)</a>{% endif %}</label><select id="cred_id"></select></div>
+        </div>
+        <div data-show="cred_src=own" class="form-row" style="margin-bottom:0">
+          <div><label>Yönetici kullanıcı adı</label><input id="cred_user" autocomplete="off" placeholder="örn. admin"></div>
+          <div><label>Parola</label><input id="cred_password" type="password" autocomplete="new-password" placeholder="{{ '(değiştirmek için yazın)' if dev and dev.has_password else '' }}"></div>
+        </div>
+      </div>
+    </div>
+    <div class="wz-q" id="snmpQ">
+      <h3>Cihazda SNMP açık mı?<span class="spacer"></span>
+        <span class="yn" data-k="snmp_version"><button data-v="none">Hayır / bilmiyorum</button><button data-v="2c">Evet, v2c</button><button data-v="3">Evet, v3</button></span></h3>
+      <p class="desc">SNMP ile CPU, RAM, arabirim (port) durumları, disk ve yazıcı toner seviyeleri okunabilir. Cihazda SNMP'yi açıp VMMON sunucusunun IP adresine izin vermeniz gerekir.</p>
+      <div class="sub" data-show="snmp_on">
+        <div class="srcsel"><span class="yn" data-k="snmp_src"><button data-v="saved">Ayarlar'dan seç</button><button data-v="own">Bu cihaza özel gir</button></span></div>
+        <div data-show="snmp_src=saved" class="form-row" style="margin-bottom:0">
+          <div><label>Kayıtlı SNMP bilgisi</label><select id="snmp_cred_id"></select></div>
+          <div><label>SNMP portu</label><input id="snmp_port_s" value="161"></div>
+        </div>
+      </div>
+      <div class="sub form-row" data-show="snmp_own2" style="margin-bottom:0">
+        <div><label>Community</label><input id="snmp_community" type="password" autocomplete="new-password" placeholder="{{ '(değiştirmek için yazın)' if dev and dev.has_community else 'örn. public' }}"></div>
+        <div><label>SNMP portu</label><input id="snmp_port_2" value="161"></div>
+      </div>
+      <div class="sub" data-show="snmp_own3">
+        <div class="form-row">
+          <div><label>Kullanıcı adı</label><input id="snmp_user" autocomplete="off"></div>
+          <div><label>Doğrulama</label><select id="snmp_auth_proto"><option value="">Yok</option><option>SHA</option><option>SHA-256</option><option>SHA-512</option><option>MD5</option></select></div>
+          <div><label>Doğrulama parolası</label><input id="snmp_auth" type="password" autocomplete="new-password" placeholder="{{ '(değiştirmek için yazın)' if dev and dev.has_auth else 'en az 8 karakter' }}"></div>
+        </div>
+        <div class="form-row" style="margin-bottom:0">
+          <div><label>Şifreleme</label><select id="snmp_priv_proto"><option value="">Yok</option><option>AES</option><option>AES-256</option><option>DES</option></select></div>
+          <div><label>Şifreleme parolası</label><input id="snmp_priv" type="password" autocomplete="new-password" placeholder="{{ '(değiştirmek için yazın)' if dev and dev.has_priv else 'en az 8 karakter' }}"></div>
+          <div><label>SNMP portu</label><input id="snmp_port_3" value="161"></div>
+        </div>
+      </div>
+    </div>
+    <div class="wz-q" id="apiQ">
+      <h3>FortiGate REST API anahtarı var mı?<span class="spacer"></span><span class="yn" data-k="api_enabled"><button data-v="1">Evet</button><button data-v="0">Hayır</button></span></h3>
+      <p class="desc">WAN bağlantılarının ve SD-WAN sağlık kontrollerinin durumunu okumak için kullanılır (System → Administrators → REST API Admin). Volnetup sunucusunun IP'si anahtarın "Trusted hosts" listesinde olmalı. API, web arayüzü adresi üzerinden çağrılır.</p>
+      <div class="sub" data-show="api_enabled">
+        <div class="srcsel"><span class="yn" data-k="api_src"><button data-v="saved">Ayarlar'dan seç</button><button data-v="own">Bu cihaza özel gir</button></span></div>
+        <div data-show="api_src=saved" class="form-row" style="margin-bottom:0"><div><label>Kayıtlı API anahtarı</label><select id="api_cred_id"></select></div></div>
+        <div data-show="api_src=own" class="form-row" style="margin-bottom:0"><div><label>API anahtarı</label><input id="api_token" type="password" autocomplete="new-password" placeholder="{{ '(değiştirmek için yazın)' if dev and dev.has_api_token else '' }}"></div></div>
+      </div>
+    </div>
+  </section>
+
+  
+  <section data-p="4" style="display:none">
+    <div class="btns" style="align-items:center;margin-bottom:12px">
+      <button type="button" class="btn" id="testBtn">Bağlantıyı tekrar test et</button>
+      <span class="muted small" id="testNote"></span>
+    </div>
+    <div class="wz-res" id="testRes"></div>
+    <h2 style="margin:4px 0 10px">İzlenecek kontroller</h2>
+    <div id="checkGroups"></div>
+  </section>
+
+  
+  <section data-p="5" style="display:none">
+    <div class="sumkv" id="summary"></div>
+  </section>
+
+  <div class="wz-foot">
+    <button type="button" class="btn" id="back">← Geri</button>
+    <span class="spacer"></span>
+    <span class="muted small" id="footNote"></span>
+    <button type="button" class="btn p" id="next">İleri →</button>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+{{ dev_icon_js() }}
+const $ = id => document.getElementById(id);
+const DEV = {{ dev|tojson }};
+const EXIST = {{ checks|tojson }};
+const CK = {{ CHECKS|tojson }};
+const TYPES = {{ TYPES|tojson }};
+const CREDS = {{ CREDS|tojson }};
+const NEEDS = {{ NEEDS|tojson }};
+const VENDORS = {{ VENDORS|tojson }};
+const HW_PARTS = {{ HW_PARTS|tojson }};
+let step = 1, maxStep = DEV ? 5 : 1, disc = null, testing = false;
+const S = {ping_enabled: '1', ssh_enabled: '0', web_enabled: '0', tcp_more: '0', has_creds: '0', snmp_version: 'none',
+           cred_src: 'own', snmp_src: 'own', api_enabled: '0', api_src: 'own'};
+const credsOf = kinds => CREDS.filter(c => kinds.includes(c.kind));
+if (credsOf(['device', 'linux']).length) S.cred_src = 'saved';
+if (credsOf(['snmp2', 'snmp3']).length) S.snmp_src = 'saved';
+if (credsOf(['apitoken']).length) S.api_src = 'saved';
+let tcpPorts = [];
+const SEL = {};
+
+if (DEV) {
+  ['name', 'dtype', 'address', 'location', 'notes', 'ssh_port', 'web_url', 'cred_user', 'snmp_user'].forEach(k => { if (DEV[k] != null) $(k).value = DEV[k]; });
+  $('enabled').checked = DEV.enabled;
+  S.ping_enabled = DEV.ping_enabled ? '1' : '0'; S.ssh_enabled = DEV.ssh_enabled ? '1' : '0';
+  S.web_enabled = DEV.web_enabled ? '1' : '0'; S.has_creds = DEV.has_creds ? '1' : '0';
+  S.snmp_version = DEV.snmp_version === '1' ? '2c' : DEV.snmp_version;
+  $('snmp_port_2').value = $('snmp_port_3').value = DEV.snmp_port || 161;
+  $('snmp_auth_proto').value = DEV.snmp_auth_proto || ''; $('snmp_priv_proto').value = DEV.snmp_priv_proto || '';
+  if (DEV.cred_id) S.cred_src = 'saved'; else if (DEV.has_creds) S.cred_src = 'own';
+  if (DEV.snmp_cred_id) S.snmp_src = 'saved'; else if (DEV.snmp_version !== 'none') S.snmp_src = 'own';
+  S.api_enabled = DEV.api_enabled ? '1' : '0';
+  if (DEV.api_cred_id) S.api_src = 'saved'; else if (DEV.api_enabled) S.api_src = 'own';
+  EXIST.forEach(c => {
+    const kk = c.type === 'inet_ssh' ? 'inet_ssh|*' : c.type + '|' + c.target;
+    SEL[kk] = {type: c.type, target: c.target, label: c.label, warn: c.warn, crit: c.crit, on: !!c.enabled};
+    if (c.type === 'tcp') tcpPorts.push(c.target);
+  });
+  if (tcpPorts.length) S.tcp_more = '1';
+}
+function fillSel(id, kinds, sel) {
+  const list = credsOf(kinds);
+  $(id).innerHTML = (list.length ? '<option value="">— seçin —</option>' : '<option value="">Kayıtlı kimlik bilgisi yok</option>') +
+    list.map(c => `<option value="${c.id}">${esc(c.name)}${c.username ? ' (' + esc(c.username) + ')' : ''}</option>`).join('');
+  if (sel && list.some(c => c.id == sel)) $(id).value = sel;
+}
+fillSel('cred_id', ['device', 'linux'], DEV && DEV.cred_id);
+fillSel('api_cred_id', ['apitoken'], DEV && DEV.api_cred_id);
+function fillSnmpSel() {
+  const cur = $('snmp_cred_id').value || (DEV && DEV.snmp_cred_id);
+  fillSel('snmp_cred_id', S.snmp_version === '3' ? ['snmp3'] : ['snmp2'], cur);
+}
+if (DEV) $('snmp_port_s').value = DEV.snmp_port || 161;
+$('types').innerHTML = TYPES.map(t => `<button type="button" data-t="${esc(t)}">${devIcon(t)}<span>${esc(t)}</span></button>`).join('');
+$('types').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  $('dtype').value = b.dataset.t; markType();
+  applyTypeDefaults(b.dataset.t);
+});
+$('dtype').addEventListener('input', markType);
+function markType() { document.querySelectorAll('#types button').forEach(b => b.classList.toggle('on', b.dataset.t === $('dtype').value)); }
+function applyTypeDefaults(t) {
+  if (DEV) return;
+  const k = devKind(t);
+  if (['firewall', 'switch', 'router', 'ap', 'nas', 'ups', 'server', 'printer', 'camera'].includes(k)) { S.web_enabled = '1'; }
+  if (['firewall', 'switch', 'router'].includes(k)) S.ssh_enabled = '1';
+  if (k === 'printer' && !tcpPorts.includes('9100')) { tcpPorts.push('9100'); S.tcp_more = '1'; }
+  if (['firewall', 'router', 'nas'].includes(k)) S.has_creds = '1';
+  if (['switch', 'nas', 'ups', 'printer', 'server', 'firewall'].includes(k) && S.snmp_version === 'none' && credsOf(['snmp2', 'snmp3']).length) S.snmp_version = '2c';
+  syncYN();
+}
+markType();
+
+function syncYN() {
+  S.snmp_on = S.snmp_version !== 'none' ? '1' : '0';
+  S.snmp_own2 = S.snmp_version === '2c' && S.snmp_src === 'own' ? '1' : '0';
+  S.snmp_own3 = S.snmp_version === '3' && S.snmp_src === 'own' ? '1' : '0';
+  fillSnmpSel();
+  $('apiQ').style.display = devKind($('dtype').value) === 'firewall' || S.api_enabled === '1' ? '' : 'none';
+  document.querySelectorAll('.yn').forEach(g => g.querySelectorAll('button').forEach(b => b.classList.toggle('on', S[g.dataset.k] === b.dataset.v)));
+  document.querySelectorAll('[data-show]').forEach(el => {
+    const [k, v] = el.dataset.show.split('=');
+    el.style.display = (v ? S[k] === v : S[k] === '1') ? '' : 'none';
+  });
+  if (S.web_enabled === '1' && !$('web_url').value && $('address').value.trim()) $('web_url').value = 'https://' + $('address').value.trim();
+  $('tcpList').innerHTML = tcpPorts.map(p => `<span class="badge">TCP ${esc(p)} <a href="#" data-rm="${esc(p)}" title="Kaldır">×</a></span>`).join('') ||
+    '<span class="muted small">Port eklenmedi.</span>';
+}
+document.querySelectorAll('.yn').forEach(g => g.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  S[g.dataset.k] = b.dataset.v; syncYN();
+}));
+$('tcpAdd').addEventListener('click', () => {
+  const p = $('tcpPort').value.trim();
+  if (!/^\d+$/.test(p) || +p < 1 || +p > 65535) return toast('Geçerli bir port girin (1-65535)', true);
+  if (!tcpPorts.includes(p)) tcpPorts.push(p);
+  $('tcpPort').value = ''; syncYN();
+});
+$('tcpPort').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('tcpAdd').click(); } });
+$('tcpList').addEventListener('click', e => {
+  const a = e.target.closest('[data-rm]'); if (!a) return; e.preventDefault();
+  tcpPorts = tcpPorts.filter(p => p !== a.dataset.rm); delete SEL['tcp|' + a.dataset.rm]; syncYN();
+});
+syncYN();
+
+function body() {
+  const v3 = S.snmp_version === '3';
+  return {
+    id: DEV ? DEV.id : null, name: $('name').value, dtype: $('dtype').value || 'Diğer', address: $('address').value,
+    location: $('location').value, notes: $('notes').value, enabled: $('enabled').checked,
+    ping_enabled: S.ping_enabled === '1', ssh_enabled: S.ssh_enabled === '1', ssh_port: $('ssh_port').value,
+    web_enabled: S.web_enabled === '1', web_url: $('web_url').value, has_creds: S.has_creds === '1',
+    cred_user: $('cred_user').value, cred_password: $('cred_password').value,
+    snmp_version: S.snmp_version, snmp_port: S.snmp_src === 'saved' ? $('snmp_port_s').value : v3 ? $('snmp_port_3').value : $('snmp_port_2').value,
+    cred_id: S.has_creds === '1' && S.cred_src === 'saved' ? $('cred_id').value : null,
+    snmp_cred_id: S.snmp_version !== 'none' && S.snmp_src === 'saved' ? $('snmp_cred_id').value : null,
+    api_enabled: S.api_enabled === '1', api_cred_id: S.api_src === 'saved' ? $('api_cred_id').value : null,
+    api_token: S.api_src === 'own' ? $('api_token').value : '', inet_target: inetTarget(),
+    snmp_community: $('snmp_community').value, snmp_user: $('snmp_user').value,
+    snmp_auth_proto: $('snmp_auth_proto').value, snmp_auth: $('snmp_auth').value,
+    snmp_priv_proto: $('snmp_priv_proto').value, snmp_priv: $('snmp_priv').value,
+  };
+}
+function validate(s) {
+  const b = body();
+  if (s === 1) {
+    if (!b.name.trim()) return 'Cihaz adı girin';
+    if (!/^[A-Za-z0-9][A-Za-z0-9.\-:]*$/.test(b.address.trim())) return 'Geçerli bir IP adresi ya da DNS adı girin';
+  }
+  if (s === 2) {
+    if (b.ssh_enabled && !/^\d+$/.test(b.ssh_port)) return 'Geçerli bir SSH portu girin';
+    if (b.web_enabled && !/^https?:\/\/\S+$/i.test(b.web_url.trim())) return 'Web adresi http:// ya da https:// ile başlamalı';
+  }
+  if (s === 3) {
+    if (b.has_creds && S.cred_src === 'saved' && !b.cred_id) return 'Kayıtlı bir cihaz kimlik bilgisi seçin';
+    if (b.has_creds && S.cred_src === 'own' && !b.cred_user.trim()) return 'Yönetici kullanıcı adını girin';
+    if (b.has_creds && S.cred_src === 'own' && !b.cred_password && !(DEV && DEV.has_password && !DEV.cred_id)) return 'Yönetici parolasını girin';
+    if (b.snmp_version !== 'none' && S.snmp_src === 'saved' && !b.snmp_cred_id) return 'Kayıtlı bir SNMP bilgisi seçin';
+    if (b.api_enabled && S.api_src === 'saved' && !b.api_cred_id) return 'Kayıtlı bir API anahtarı seçin';
+    if (b.api_enabled && S.api_src === 'own' && !b.api_token && !(DEV && DEV.has_api_token)) return 'FortiGate API anahtarını girin';
+    if (S.snmp_src === 'saved') return null;
+    if (b.snmp_version === '2c' && !b.snmp_community && !(DEV && DEV.has_community)) return 'SNMP community değerini girin';
+    if (b.snmp_version === '3') {
+      if (!b.snmp_user.trim()) return 'SNMPv3 kullanıcı adını girin';
+      if (b.snmp_auth_proto && b.snmp_auth.length < 8 && !(DEV && DEV.has_auth)) return 'Doğrulama parolası en az 8 karakter olmalı';
+      if (b.snmp_priv_proto && !b.snmp_auth_proto) return 'Şifreleme için önce doğrulama protokolü seçin';
+      if (b.snmp_priv_proto && b.snmp_priv.length < 8 && !(DEV && DEV.has_priv)) return 'Şifreleme parolası en az 8 karakter olmalı';
+    }
+  }
+  return null;
+}
+
+function okBox(title, r) {
+  if (!r) return '';
+  return `<div><b><span class="dv-dot ${r.ok ? 'ok' : 'crit'}"></span> ${title}</b><span class="${r.ok ? '' : 'muted'}">${esc(r.msg || r.error || '')}</span></div>`;
+}
+async function runTest() {
+  if (testing) return;
+  testing = true; $('testBtn').disabled = true; $('next').disabled = true;
+  $('testNote').textContent = 'Cihaza bağlanılıyor, bu işlem 30 saniye kadar sürebilir...';
+  $('testRes').innerHTML = '';
+  $('checkGroups').innerHTML = '<p class="muted">Test sonucu bekleniyor...</p>';
+  try {
+    disc = await api('/api/devices/test', {method: 'POST', body: body()});
+    $('testNote').textContent = 'Test tamamlandı. Aşağıdan izlemek istediğiniz kontrolleri seçin.';
+  } catch (e) {
+    disc = null; $('testNote').textContent = ''; toast(e.message, true);
+  } finally { testing = false; $('testBtn').disabled = false; $('next').disabled = false; }
+  renderTest(); renderChecks();
+}
+function renderTest() {
+  if (!disc) { $('testRes').innerHTML = ''; return; }
+  let h = okBox('Ping', disc.ping) + okBox('SSH', disc.ssh) + okBox('Web arayüzü', disc.web) + okBox('SSL sertifikası', disc.cert);
+  const sn = disc.snmp;
+  if (sn) {
+    if (sn.ok) {
+      const s = sn.sys || {};
+      h += `<div style="grid-column:1/-1"><b><span class="dv-dot ok"></span> SNMP</b>${esc(s.name || '')}${s.uptime_text ? ' · çalışma süresi ' + esc(s.uptime_text) : ''}
+        <div class="muted small" style="margin-top:3px">${esc((s.descr || '').slice(0, 300))}</div></div>`;
+    } else h += `<div><b><span class="dv-dot crit"></span> SNMP</b><span class="muted">${esc(sn.error || 'yanıt yok')}</span></div>`;
+  }
+  const ex = disc.extra || {};
+  if (ex.inet) h += `<div><b><span class="dv-dot ${ex.inet.ok ? 'ok' : ex.inet.warn ? 'warn' : 'crit'}"></span> İnternet (cihazdan)</b><span>${esc(ex.inet.msg)}</span></div>`;
+  if (ex.forti) h += `<div><b><span class="dv-dot ${ex.forti.ok ? 'ok' : 'crit'}"></span> FortiGate API</b><span>${ex.forti.ok ? (ex.forti.wans || []).length + ' WAN arabirimi' : esc(ex.forti.msg)}</span></div>`;
+  if (ex.nas) h += `<div><b><span class="dv-dot ${ex.nas.ok ? 'ok' : 'crit'}"></span> NAS</b><span>${ex.nas.ok ? (ex.nas.vendor === 'qnap' ? 'QNAP' : 'Synology') + ' · ' + esc(ex.nas.source) + ' · ' + ex.nas.disks.length + ' disk, ' + ex.nas.volumes.length + ' volume' : esc(ex.nas.msg)}</span></div>`;
+  if (ex.ups) h += `<div><b><span class="dv-dot ${ex.ups.ok ? 'ok' : 'crit'}"></span> UPS</b><span>${ex.ups.ok ? esc(ex.ups.mib) + ' · ' + esc(ex.ups.source_text || '') : esc(ex.ups.msg)}</span></div>`;
+  if (ex.hw) h += `<div><b><span class="dv-dot ${ex.hw.ok ? 'ok' : 'crit'}"></span> Donanım</b><span>${esc(ex.hw.msg)}</span></div>`;
+  $('testRes').innerHTML = h || '<div class="muted">Test edilecek erişim yöntemi seçilmedi.</div>';
+}
+function key(t, tg) { return t + '|' + (tg ?? ''); }
+function ensure(t, tg, on, extra = {}) {
+  const k = key(t, tg);
+  if (!SEL[k]) SEL[k] = Object.assign({type: t, target: tg ?? '', label: null, warn: CK[t].warn, crit: CK[t].crit, on: on, auto: true}, extra);
+  else if (SEL[k].auto && !SEL[k].touched) SEL[k].on = on;
+  return SEL[k];
+}
+function thrHtml(k, c, unit) {
+  return `<span class="thr small muted"> uyarı ${unit === 'gün' ? '≤' : '≥'} <input data-thr="warn" data-k="${esc(k)}" value="${c.warn ?? ''}"> kritik ${unit === 'gün' ? '≤' : '≥'} <input data-thr="crit" data-k="${esc(k)}" value="${c.crit ?? ''}"> ${unit}</span>`;
+}
+function row(k, title, desc, thrUnit) {
+  const c = SEL[k];
+  return `<label class="check"><input type="checkbox" data-sel="${esc(k)}" ${c.on ? 'checked' : ''}> <b>${title}</b>${desc ? ` <span class="muted small">— ${desc}</span>` : ''}${thrUnit ? thrHtml(k, c, thrUnit) : ''}</label>`;
+}
+function inetTarget() {
+  const cur = SEL['inet_ssh|*'];
+  if ($('inetV') && $('inetH')) return $('inetV').value + ':' + ($('inetH').value.replace(/\s+/g, '') || '8.8.8.8,1.1.1.1');
+  if (cur && cur.target) return cur.target;
+  const forti = /forti/i.test($('dtype').value) || devKind($('dtype').value) === 'firewall';
+  return (forti ? 'forti' : 'linux') + ':8.8.8.8,1.1.1.1';
+}
+function needOK(t, b) {
+  const n = NEEDS[t] || (CK[t] && CK[t].snmp ? 'snmp' : '');
+  if (n === 'ssh') return b.has_creds && b.ssh_enabled ? '' : 'SSH erişimi (2. adım) ve cihaz kimlik bilgisi (3. adım) gerekli';
+  if (n === 'api') return b.api_enabled ? '' : 'FortiGate API anahtarı gerekli (3. adım)';
+  if (n === 'nas') return b.snmp_version !== 'none' || (b.has_creds && b.web_enabled) ? '' : 'SNMP ya da NAS web girişi (kimlik bilgisi) gerekli (3. adım)';
+  if (n === 'snmp') return b.snmp_version !== 'none' ? '' : 'SNMP gerekli (3. adım)';
+  return '';
+}
+const TPL = {
+  firewall: [['inet_ssh', '*'], ['forti_wan', '*'], ['forti_sdwan', '*']],
+  router: [['inet_ssh', '*']],
+  nas: [['nas_raid', '*'], ['nas_disk', '*'], ['nas_temp', '*']],
+  ups: [['ups_source', ''], ['ups_battery', ''], ['ups_charge', ''], ['ups_runtime', '']],
+  printer: [['printer_status', '']],
+  server: [['hw_health', 'overall'], ['hw_health', 'psu'], ['hw_health', 'fan'], ['hw_health', 'temp'], ['hw_health', 'storage']],
+};
+const TPL_NOTE = {
+  switch: 'Switch şablonu: SNMP ile bağlı (up) portlar, CPU, RAM ve çalışma süresi aşağıda otomatik işaretlenir.',
+  ap: 'Access point şablonu: ping, web arayüzü ve SNMP ile CPU / RAM / çalışma süresi. Bağlı istemci sayısı markaya özel olduğu için "Özel SNMP değeri" ile eklenebilir.',
+  camera: 'Kamera / NVR şablonu: ping ve web arayüzü kontrolleri.',
+};
+function tplDesc(t, tg, ex) {
+  if (t === 'inet_ssh') return ex.inet ? `şu an: ${esc(ex.inet.msg)}` : 'cihazın kendisinden internet adreslerine ping atılır';
+  if (t === 'forti_wan' && ex.forti) return ex.forti.ok ? (ex.forti.wans.length ? 'WAN: ' + ex.forti.wans.map(w => `${esc(w.name)} ${w.link ? 'up' : 'down'}`).join(', ') : 'WAN rolünde arabirim bulunamadı') : esc(ex.forti.msg);
+  if (t === 'forti_sdwan' && ex.forti) return ex.forti.ok ? ((ex.forti.sdwan || []).length ? [...new Set(ex.forti.sdwan.map(x => x.hc))].map(esc).join(', ') : 'SD-WAN sağlık kontrolü tanımlı değil') : '';
+  if (t.startsWith('nas_') && ex.nas) {
+    if (!ex.nas.ok) return esc(ex.nas.msg);
+    const n = ex.nas;
+    if (t === 'nas_raid') return `${n.vendor === 'qnap' ? 'QNAP' : 'Synology'} [${esc(n.source)}] · ` + (n.volumes.map(v => `${esc(v.name)}: ${esc(v.status)}`).join(', ') || 'volume bilgisi yok');
+    if (t === 'nas_disk') return n.disks.length ? `${n.disks.length} disk · ` + n.disks.filter(x => !x.ok).map(x => esc(x.name) + ' ' + esc(x.status)).join(', ') || `${n.disks.length} disk, hepsi sağlıklı` : 'disk bilgisi yok';
+    if (t === 'nas_temp') return n.temp != null ? `şu an ${fmt(n.temp, 0)} °C` : '';
+  }
+  if (t.startsWith('ups_') && ex.ups) {
+    if (!ex.ups.ok) return esc(ex.ups.msg);
+    const u = ex.ups;
+    return {ups_source: `şu an: ${esc(u.source_text || '-')}`, ups_battery: '', ups_charge: u.charge != null ? `şu an %${fmt(u.charge, 0)}` : '',
+            ups_runtime: u.minutes != null ? `şu an ${fmt(u.minutes, 0)} dk` : ''}[t] || `[${esc(u.mib)}]`;
+  }
+  if (t === 'printer_status' && ex.printer) return esc(ex.printer.msg);
+  if (t === 'hw_health' && tg === 'overall' && ex.hw) return esc(ex.hw.msg);
+  return '';
+}
+function templateGroup(kind, b, d) {
+  const ex = (d && d.extra) || {};
+  const list = (TPL[kind] || []).filter(([t]) => !(t.startsWith('forti_') && !/forti/i.test(b.dtype) && !b.api_enabled && kind !== 'firewall'));
+  if (!list.length) return TPL_NOTE[kind] ? ['Hazır şablon', `<div class="hint">${TPL_NOTE[kind]}</div>`] : null;
+  const rows = list.map(([t, tg]) => {
+    const need = needOK(t, b);
+    const k = t === 'inet_ssh' ? 'inet_ssh|*' : key(t, tg);
+    const extra = t === 'inet_ssh' ? {target: inetTarget()} : t === 'hw_health' ? {label: HW_PARTS[tg]} : {};
+    const c = ensure(t, tg, !need, extra);
+    if (t === 'inet_ssh' && !SEL[k]) SEL[k] = c;
+    if (need) {
+      c.on = false;
+      return `<div class="check tpl-off"><input type="checkbox" disabled> <b>${CK[t].label}${t === 'hw_health' ? ': ' + esc(HW_PARTS[tg]) : ''}</b>
+        <span class="badge b-warn">Kimlik bilgisi gerekli</span> <span class="muted small">${need}</span>
+        <button type="button" class="btn sm" data-goto="${/2\. adım/.test(need) && !b.ssh_enabled ? 2 : 3}">Ayarla →</button></div>`;
+    }
+    let h = row(k, CK[t].label + (t === 'hw_health' ? ': ' + esc(HW_PARTS[tg]) : ''), tplDesc(t, tg, ex),
+                CK[t].warn !== null ? (t === 'nas_temp' ? '°C' : t === 'ups_runtime' ? 'dk' : '%') : '');
+    if (t === 'inet_ssh') {
+      const [v, hosts] = (c.target || inetTarget()).split(':');
+      h += `<div class="sub inetset"><label>Cihaz türü (komut)</label><select id="inetV">${Object.entries(VENDORS).map(([k2, l]) => `<option value="${k2}" ${k2 === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
+        <label>Ping atılacak adresler (virgülle, en fazla 4)</label><input id="inetH" value="${esc(hosts || '8.8.8.8,1.1.1.1')}" style="width:240px"></div>`;
+    }
+    return h;
+  }).join('');
+  return [`Hazır şablon: ${esc(b.dtype)}`, `<p class="muted small" style="margin:0 0 6px">Bu cihaz türü için önerilen kontroller. Giriş bilgisi gereken kontroller, ilgili bilgi girilmeden eklenemez.</p>${rows}`];
+}
+function spd(m) { return m ? fmt(m >= 1000 ? m / 1000 : m, 0) + (m >= 1000 ? ' Gb/s' : ' Mb/s') : '-'; }
+function fortiPorts(kind, b, d, sn) {
+  if (!['firewall', 'router'].includes(kind)) return null;
+  const fx = d && d.extra && d.extra.forti, ifs = fx && fx.ok ? fx.ifaces || [] : [];
+  if (!b.api_enabled) {
+    if (kind !== 'firewall' || (sn && sn.interfaces.length)) return null;
+    return ['Portlar', `<div class="check tpl-off"><input type="checkbox" disabled> <b>Port durumu (her port ayrı kontrol)</b>
+      <span class="badge b-warn">Kimlik bilgisi gerekli</span> <span class="muted small">SNMP ya da FortiGate API anahtarı gerekli (3. adım)</span>
+      <button type="button" class="btn sm" data-goto="3">Ayarla →</button></div>`];
+  }
+  if (!ifs.length) return null;
+  ifs.forEach(i => ensure('forti_if', i.name, i.admin && i.link, {label: i.name + (i.alias ? ' (' + i.alias + ')' : '')}));
+  const rows = ifs.map(i => {
+    const k = key('forti_if', i.name), c = SEL[k];
+    const st = !i.admin ? '<span class="badge b-off">kapalı</span>' : i.link ? '<span class="badge b-ok">up</span>' : '<span class="badge b-crit">down</span>';
+    return `<tr data-txt="${esc((i.name + ' ' + i.alias + ' ' + i.role).toLocaleLowerCase('tr'))}"><td><input type="checkbox" data-sel="${esc(k)}" ${c.on ? 'checked' : ''}></td>
+      <td><b>${esc(i.name)}</b></td><td>${esc(i.alias)}</td><td>${esc(i.role)}</td><td>${esc(i.type)}</td><td>${st}</td><td class="r">${spd(i.speed)}</td></tr>`;
+  }).join('');
+  return [`Portlar (FortiGate API) (${ifs.length})`,
+    `<p class="muted small" style="margin:0 0 6px">Her port ayrı kontrol olarak eklenir. Seçilen port yönetimsel olarak açıkken bağlantısı düşerse kritik alarm verilir.</p>
+     <div class="btns" style="margin-bottom:6px;align-items:center"><input id="fiQ" placeholder="Port ara..." style="width:220px">
+     <button type="button" class="btn sm" id="fiUp">Bağlı olanların hepsini seç</button><button type="button" class="btn sm" id="fiNone">Hiçbirini seçme</button></div>
+     <div class="iflist fiflist"><table><thead><tr><th style="width:36px"></th><th>Ad</th><th>Açıklama</th><th>Rol</th><th>Tür</th><th>Durum</th><th class="r">Hız</th></tr></thead><tbody>${rows}</tbody></table></div>`];
+}
+function renderChecks() {
+  const b = body(), d = disc || {}, sn = d.snmp && d.snmp.ok ? d.snmp : null, snmpOn = b.snmp_version !== 'none';
+  const kind = devKind(b.dtype);
+  const groups = [];
+  const tg = templateGroup(kind, b, disc);
+  if (tg) groups.push(tg);
+  const fp = fortiPorts(kind, b, d, sn);
+  if (fp) groups.push(fp);
+  let a = [];
+  if (b.ping_enabled) { ensure('ping', '', true); a.push(row(key('ping', ''), 'Ping', 'cihaz ağda ayakta mı')); }
+  if (b.ssh_enabled) { const k = key('ssh', String(b.ssh_port || 22)); ensure('ssh', String(b.ssh_port || 22), true); a.push(row(k, 'SSH erişimi', `port ${esc(b.ssh_port)}` + (b.has_creds ? ', oturum açma denenir' : ''))); }
+  if (b.web_enabled) {
+    const u = b.web_url.trim(); ensure('http', u, true); a.push(row(key('http', u), 'Web arayüzü', esc(u)));
+    if (/^https:/i.test(u)) { ensure('cert', u, true); a.push(row(key('cert', u), 'SSL sertifikası süresi', '', 'gün')); }
+  }
+  tcpPorts.forEach(p => { ensure('tcp', p, true); a.push(row(key('tcp', p), `TCP port ${esc(p)}`, 'port açık mı')); });
+  if (a.length) groups.push(['Erişilebilirlik', a.join('')]);
+  if (snmpOn) {
+    let s = [];
+    ensure('snmp_uptime', '', true); s.push(row(key('snmp_uptime', ''), 'SNMP yanıtı ve çalışma süresi', 'cihaz yeniden başlarsa uyarı verir'));
+    if (!sn || sn.cpu.value !== null) { ensure('snmp_cpu', '', !!sn && kind !== 'printer'); s.push(row(key('snmp_cpu', ''), 'CPU kullanımı', sn ? `şu an %${fmt(sn.cpu.value)}` : '', '%')); }
+    if (!sn || sn.mem.value !== null) { ensure('snmp_mem', '', !!sn && kind !== 'printer'); s.push(row(key('snmp_mem', ''), 'RAM kullanımı', sn ? `şu an %${fmt(sn.mem.value)}` : '', '%')); }
+    (sn ? sn.extra || [] : []).forEach(x => {
+      ensure('snmp_oid', x.oid, false, {label: x.label});
+      s.push(row(key('snmp_oid', x.oid), esc(x.label), `şu an ${esc(x.value)}`, ''));
+    });
+    groups.push(['Sistem (SNMP)', s.join('')]);
+    if (sn && sn.disks.length) {
+      groups.push(['Diskler', sn.disks.map(x => {
+        ensure('snmp_disk', String(x.index), true, {label: x.descr});
+        return row(key('snmp_disk', String(x.index)), esc(x.descr), `%${fmt(x.used_pct)} dolu`, '%');
+      }).join('')]);
+    }
+    if (sn && sn.supplies.length) {
+      ensure('printer_supply', '*', true);
+      let h = row(key('printer_supply', '*'), 'Tüm sarf malzemeleri (tek kontrol)', 'en düşük seviye değerlendirilir', '%');
+      h += sn.supplies.map(x => {
+        ensure('printer_supply', String(x.index), false, {label: x.name});
+        return row(key('printer_supply', String(x.index)), esc(x.name), x.pct === null ? 'seviye bilinmiyor' : `%${fmt(x.pct, 0)}`, '%');
+      }).join('');
+      groups.push(['Sarf malzemeleri (toner / mürekkep)', h]);
+    }
+    if (sn && sn.interfaces.length) {
+      const fx = d.extra && d.extra.forti, preselect = ['switch', 'firewall', 'router'].includes(kind) && !(b.api_enabled && fx && fx.ok && (fx.ifaces || []).length);
+      sn.interfaces.forEach(i => ensure('snmp_if', String(i.index), preselect && i.admin === 1 && i.oper === 1 && i.type === 6, {label: i.name}));
+      const rows = sn.interfaces.map(i => {
+        const k = key('snmp_if', String(i.index)), c = SEL[k];
+        const st = i.admin === 2 ? '<span class="badge b-off">kapalı</span>' : i.oper === 1 ? '<span class="badge b-ok">up</span>' : '<span class="badge b-crit">down</span>';
+        return `<tr data-txt="${esc((i.name + ' ' + i.alias + ' ' + i.descr).toLocaleLowerCase('tr'))}"><td><input type="checkbox" data-sel="${esc(k)}" ${c.on ? 'checked' : ''}></td>
+          <td>${esc(i.index)}</td><td><b>${esc(i.name)}</b></td><td>${esc(i.alias)}</td><td>${st}</td><td class="r">${i.speed_mbps ? fmt(i.speed_mbps >= 1000 ? i.speed_mbps / 1000 : i.speed_mbps, 0) + (i.speed_mbps >= 1000 ? ' Gb/s' : ' Mb/s') : '-'}</td></tr>`;
+      }).join('');
+      groups.push([`Arabirimler / portlar (${sn.interfaces.length})`,
+        `<p class="muted small" style="margin:0 0 6px">Seçilen arabirim yönetimsel olarak açıkken bağlantısı düşerse kritik alarm verilir.</p>
+         <div class="btns" style="margin-bottom:6px;align-items:center"><input id="ifQ" placeholder="Arabirim ara..." style="width:220px">
+         <button type="button" class="btn sm" id="ifUp">Bağlı olanların hepsini seç</button><button type="button" class="btn sm" id="ifNone">Hiçbirini seçme</button></div>
+         <div class="iflist"><table><thead><tr><th style="width:36px"></th><th>#</th><th>Ad</th><th>Açıklama</th><th>Durum</th><th class="r">Hız</th></tr></thead><tbody>${rows}</tbody></table></div>`]);
+    }
+    const custom = Object.entries(SEL).filter(([k, c]) => c.type === 'snmp_oid' && !(sn && (sn.extra || []).some(x => x.oid === c.target)));
+    groups.push(['Özel SNMP değeri (ileri düzey)', custom.map(([k, c]) => row(k, esc(c.label || c.target), esc(c.target), '')).join('') +
+      `<div class="btns" style="margin-top:6px;align-items:center"><input id="oidV" placeholder="OID, örn. 1.3.6.1.4.1..." style="width:240px"><input id="oidL" placeholder="Etiket" style="width:160px">
+       <button type="button" class="btn sm" id="oidAdd">Ekle</button><span class="muted small">Sayısal değerler eşikle karşılaştırılır.</span></div>`]);
+    if (!sn) groups.push(['', `<div class="hint">SNMP yanıt vermediği için arabirim, disk ve sarf malzemesi listesi getirilemedi. Ayarları kontrol edip <b>Bağlantıyı tekrar test et</b>'e basabilirsiniz; SNMP kontrolleri yine de kaydedilebilir.</div>`]);
+  }
+  $('checkGroups').innerHTML = groups.map(([t, h]) => `<div class="wz-grp">${t ? `<h4>${t}</h4>` : ''}${h}</div>`).join('') ||
+    '<p class="muted">Kontrol edilecek bir erişim yöntemi seçilmedi. 2. adımda en az birini (ping, SSH, web, port) ya da 3. adımda SNMP\'yi seçin.</p>';
+  updateCount();
+}
+$('checkGroups').addEventListener('change', e => {
+  if ((e.target.id === 'inetV' || e.target.id === 'inetH') && SEL['inet_ssh|*']) { SEL['inet_ssh|*'].target = inetTarget(); return; }
+  const s = e.target.dataset.sel; if (s && SEL[s]) { SEL[s].on = e.target.checked; SEL[s].touched = true; updateCount(); }
+  const t = e.target.dataset.thr; if (t && SEL[e.target.dataset.k]) SEL[e.target.dataset.k][t] = e.target.value === '' ? null : e.target.value.replace(',', '.');
+});
+$('checkGroups').addEventListener('input', e => {
+  if (e.target.id === 'ifQ' || e.target.id === 'fiQ') {
+    const q = e.target.value.trim().toLocaleLowerCase('tr');
+    e.target.closest('.wz-grp').querySelectorAll('.iflist tbody tr').forEach(tr => tr.style.display = !q || tr.dataset.txt.includes(q) ? '' : 'none');
+  }
+});
+$('checkGroups').addEventListener('click', e => {
+  const g = e.target.closest('[data-goto]');
+  if (g) { show(+g.dataset.goto); return; }
+  if (e.target.id === 'ifUp' || e.target.id === 'ifNone') {
+    const all = e.target.id === 'ifUp';
+    (disc.snmp.interfaces || []).forEach(i => { const c = SEL[key('snmp_if', String(i.index))]; c.on = all && i.admin === 1 && i.oper === 1; c.touched = true; });
+    renderChecks();
+  }
+  if (e.target.id === 'fiUp' || e.target.id === 'fiNone') {
+    const all = e.target.id === 'fiUp';
+    ((disc.extra && disc.extra.forti && disc.extra.forti.ifaces) || []).forEach(i => { const c = SEL[key('forti_if', i.name)]; if (c) { c.on = all && i.admin && i.link; c.touched = true; } });
+    renderChecks();
+  }
+  if (e.target.id === 'oidAdd') {
+    const o = $('oidV').value.trim().replace(/^\./, '');
+    if (!/^\d+(\.\d+)+$/.test(o)) return toast('Geçerli bir sayısal OID girin', true);
+    SEL[key('snmp_oid', o)] = {type: 'snmp_oid', target: o, label: $('oidL').value.trim() || null, warn: null, crit: null, on: true};
+    renderChecks();
+  }
+});
+const TPL_TYPES = new Set(Object.values(TPL).flat().map(x => x[0]));
+function chosen() {
+  const b = body(), valid = new Set(), kind = devKind(b.dtype);
+  if (b.ping_enabled) valid.add('ping|');
+  if (b.ssh_enabled) valid.add('ssh|' + (b.ssh_port || 22));
+  if (b.web_enabled) { valid.add('http|' + b.web_url.trim()); valid.add('cert|' + b.web_url.trim()); }
+  tcpPorts.forEach(p => valid.add('tcp|' + p));
+  (TPL[kind] || []).forEach(([t, tg]) => { if (!needOK(t, b)) valid.add(t === 'inet_ssh' ? 'inet_ssh|*' : key(t, tg)); });
+  if (b.api_enabled && ['firewall', 'router'].includes(kind)) Object.keys(SEL).filter(k => k.startsWith('forti_if|')).forEach(k => valid.add(k));
+  if (SEL['inet_ssh|*']) SEL['inet_ssh|*'].target = inetTarget();
+  return Object.entries(SEL).filter(([k, c]) => c.on && (valid.has(k) ||
+      (!TPL_TYPES.has(c.type) && CK[c.type].snmp && b.snmp_version !== 'none'))).map(([k, c]) => c);
+}
+function updateCount() { $('footNote').textContent = step === 4 ? `${chosen().length} kontrol seçildi` : ''; }
+
+function renderSummary() {
+  const b = body(), list = chosen();
+  const snmp = b.snmp_version === 'none' ? 'Yok' : S.snmp_src === 'saved' ? 'Ayarlar: ' + esc(($('snmp_cred_id').selectedOptions[0] || {}).text || '') : b.snmp_version === '3' ? `v3 · kullanıcı ${esc(b.snmp_user)}` + (b.snmp_auth_proto ? ` · ${esc(b.snmp_auth_proto)}` : '') + (b.snmp_priv_proto ? `/${esc(b.snmp_priv_proto)}` : '') : 'v2c';
+  const title = c => {
+    const l = CK[c.type].label;
+    if (c.type === 'tcp') return `TCP port ${esc(c.target)}`;
+    if (c.type === 'inet_ssh') return `${l}: ${esc((c.target.split(':')[1] || '').replace(/,/g, ', '))}`;
+    if (c.type === 'hw_health') return `${l}: ${esc(HW_PARTS[c.target] || c.target)}`;
+    if (['forti_wan', 'forti_sdwan', 'nas_raid', 'nas_disk', 'nas_temp'].includes(c.type)) return l;
+    if (c.label) return `${l}: ${esc(c.label)}`;
+    return l + (c.target && c.target !== '*' && !/^https?:/.test(c.target) ? ' ' + esc(c.target) : '');
+  };
+  $('summary').innerHTML = `
+    <div>Cihaz</div><div><b>${esc(b.name)}</b> · ${esc(b.dtype)}</div>
+    <div>Adres</div><div>${esc(b.address)}${b.location ? ' · ' + esc(b.location) : ''}</div>
+    <div>Erişim</div><div>${[b.ping_enabled ? 'Ping' : '', b.ssh_enabled ? 'SSH (' + esc(b.ssh_port) + ')' : '', b.web_enabled ? 'Web: ' + esc(b.web_url) : ''].filter(Boolean).join(' · ') || '-'}</div>
+    <div>Kimlik bilgisi</div><div>${!b.has_creds ? 'Yok' : S.cred_src === 'saved' ? 'Ayarlar: ' + esc(($('cred_id').selectedOptions[0] || {}).text || '') : esc(b.cred_user) + ' (parola şifreli saklanır)'}</div>
+    ${b.api_enabled ? `<div>FortiGate API</div><div>${S.api_src === 'saved' ? 'Ayarlar: ' + esc(($('api_cred_id').selectedOptions[0] || {}).text || '') : 'Bu cihaza özel anahtar'}</div>` : ''}
+    <div>SNMP</div><div>${snmp}</div>
+    <div>İzleme</div><div>${b.enabled ? 'Açık' : '<b>Kapalı</b>'}</div>
+    <div>Kontroller (${list.length})</div><div>${list.map(c => `<span class="badge" style="margin:0 4px 4px 0">${title(c)}</span>`).join('') || '<span class="alertbar" style="display:inline-block;margin:0">Kontrol seçilmedi</span>'}</div>`;
+}
+async function save() {
+  const list = chosen();
+  if (!list.length) return toast('En az bir kontrol seçin', true);
+  const b = body();
+  b.checks = list.map(c => ({type: c.type, target: c.target, label: c.label, warn: c.warn ?? '', crit: c.crit ?? '', enabled: true}));
+  $('next').disabled = true;
+  try {
+    const r = await api(DEV ? `/api/devices/${DEV.id}` : '/api/devices', {method: 'POST', body: b});
+    toast('Cihaz kaydedildi, ilk kontrol birkaç saniye içinde yapılacak');
+    location.href = `/devices/${r.id}`;
+  } catch (e) { toast(e.message, true); $('next').disabled = false; }
+}
+
+function show(s) {
+  step = s; maxStep = Math.max(maxStep, s);
+  document.querySelectorAll('section[data-p]').forEach(p => p.style.display = +p.dataset.p === s ? '' : 'none');
+  document.querySelectorAll('#steps div').forEach(d => {
+    const n = +d.dataset.s;
+    d.className = n === s ? 'on' : n <= maxStep ? 'done' : '';
+  });
+  $('back').style.visibility = s === 1 ? 'hidden' : '';
+  $('next').textContent = s === 5 ? (DEV ? 'Değişiklikleri kaydet' : 'Cihazı kaydet') : s === 3 ? 'Test et ve ilerle →' : 'İleri →';
+  if (s === 2) syncYN();
+  if (s === 4) { renderTest(); if (disc || !testing) renderChecks(); }
+  if (s === 5) renderSummary();
+  updateCount();
+  window.scrollTo(0, 0);
+}
+$('next').addEventListener('click', () => {
+  if (step === 5) return save();
+  for (let i = 1; i <= Math.min(step, 3); i++) {
+    const err = validate(i);
+    if (err) { if (i !== step) show(i); return toast(err, true); }
+  }
+  show(step + 1);
+  if (step === 4 && !disc) runTest();
+});
+$('back').addEventListener('click', () => show(step - 1));
+$('steps').addEventListener('click', e => {
+  const d = e.target.closest('div[data-s]'); if (!d) return;
+  const n = +d.dataset.s;
+  if (n > maxStep || n === step) return;
+  for (let i = 1; i < n && i <= 3; i++) { const err = validate(i); if (err) { show(i); return toast(err, true); } }
+  show(n);
+  if (n === 4 && !disc) runTest();
+});
+$('testBtn').addEventListener('click', runTest);
+['address', 'ssh_port', 'web_url', 'cred_user', 'cred_password', 'snmp_community', 'snmp_user', 'snmp_auth', 'snmp_priv',
+ 'snmp_port_2', 'snmp_port_3', 'snmp_auth_proto', 'snmp_priv_proto', 'cred_id', 'snmp_cred_id', 'snmp_port_s', 'api_cred_id', 'api_token'].forEach(id => $(id).addEventListener('change', () => { disc = null; }));
+document.querySelectorAll('.yn').forEach(g => g.addEventListener('click', () => { disc = null; }));
+show(1);
+</script>
+{% endblock %}

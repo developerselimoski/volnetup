@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% from "_macros.html" import bar %}
+{% block title %}Datastore'lar{% endblock %}
+{% block content %}
+<div class="topline"><h1>Datastore'lar</h1><span class="spacer"></span><button type="button" class="btn sm" data-export="#dsTable" data-title="Datastorelar">Excel'e aktar</button></div>
+<div class="card" style="padding:0">
+  <table class="sortable" id="dsTable">
+    <thead><tr><th class="sort">Ad</th>{% if MULTI_VC %}<th class="sort">vCenter</th>{% endif %}<th class="sort">Tür</th><th class="sort">Doluluk</th><th class="sort r">Kullanılan</th><th class="sort r">Boş</th>
+      <th class="sort r">Kapasite</th><th class="sort r">Ayrılmamış (thin)</th><th class="sort r">Provisioned %</th><th>Durum</th><th data-noexport></th></tr></thead>
+    <tbody>
+    {% for d in dss %}
+      {% set prov = ((d.capacity_gb - d.free_gb + d.uncommitted_gb) / d.capacity_gb * 100) if d.capacity_gb else 0 %}
+      <tr>
+        <td>{{ d.name }}</td>{% if MULTI_VC %}<td>{{ VCS.get(d.vcenter_id, '-') }}</td>{% endif %}<td>{{ d.type }}</td>
+        <td style="min-width:170px" data-v="{{ d.used_pct }}">{{ bar(d.used_pct) }}</td>
+        <td class="r" data-v="{{ d.capacity_gb - d.free_gb }}">{{ (d.capacity_gb - d.free_gb)|num(0) }} GB</td>
+        <td class="r" data-v="{{ d.free_gb }}">{{ d.free_gb|num(0) }} GB</td>
+        <td class="r" data-v="{{ d.capacity_gb }}">{{ d.capacity_gb|num(0) }} GB</td>
+        <td class="r" data-v="{{ d.uncommitted_gb }}">{{ d.uncommitted_gb|num(0) }} GB</td>
+        <td class="r {{ 'hot-w' if prov > 100 }}" data-v="{{ prov }}">{{ prov|num(0) }}%</td>
+        <td>{% if d.is_accessible %}<span class="badge b-ok">erişilebilir</span>{% else %}<span class="badge b-crit">erişilemiyor</span>{% endif %}</td>
+        <td><button class="btn sm" data-ds="{{ d.moid }}" data-n="{{ d.name }}">Geçmiş</button></td>
+      </tr>
+    {% else %}<tr><td colspan="10" class="muted">Henüz datastore yok</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div>
+<p class="muted small">Provisioned %: thin diskler tamamen dolarsa ulaşılacak doluluk. %100'ün üzeri overcommit anlamına gelir.</p>
+<div id="hist" style="display:none">
+  <div class="topline"><h2 style="margin:0" id="histTitle"></h2><div class="seg" id="range"></div></div>
+  <div class="grid g2" id="charts"></div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+document.querySelectorAll('[data-ds]').forEach(b => b.onclick = () => {
+  document.getElementById('hist').style.display = '';
+  document.getElementById('histTitle').textContent = b.dataset.n + ' · doluluk geçmişi';
+  const r = document.getElementById('range');
+  r.innerHTML = rangeButtons();
+  new MetricCharts({
+    el: document.getElementById('charts'), url: `/api/datastore/${encodeURIComponent(b.dataset.ds)}/metrics`,
+    rangeEl: r, defaultRange: '30d', labels: {used_pct: 'Doluluk (%)', free_gb: 'Boş alan (GB)'},
+    groups: [{title: 'Doluluk (%)', cols: ['used_pct'], d: 1, max: 100}, {title: 'Boş alan (GB)', cols: ['free_gb'], d: 0}],
+  });
+  document.getElementById('hist').scrollIntoView({behavior: 'smooth'});
+});
+</script>
+{% endblock %}

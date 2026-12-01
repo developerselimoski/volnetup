@@ -1,0 +1,11 @@
+.env
+app.env
+secrets/
+certs/
+hostctl/
+hostctl-backup/
+guacamole/initdb.sql
+guacamole/guacadmin.txt
+app.bak-*/
+__pycache__/
+*.pyc

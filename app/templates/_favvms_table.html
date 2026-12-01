@@ -1,0 +1,34 @@
+{% from "_macros.html" import bar, power %}
+{% if favs %}
+<div class="card" style="padding:0">
+  <div class="tablewrap">
+  <table id="tfv">
+    <thead><tr>
+      <th class="c" data-noexport title="Favori">★</th><th>Durum</th><th>Ad</th><th>Host</th><th>IP</th>
+      <th>CPU</th><th>RAM</th><th class="r">Ready</th><th class="r">Disk gec.</th><th class="r">Ağ KB/s</th>
+      <th class="r">vCPU</th><th class="r">RAM (GB)</th><th>VM izleme</th><th class="r">Alarm</th>
+    </tr></thead>
+    <tbody>
+    {% for v in favs %}{% set m = v.m %}{% set on = v.power_state == 'poweredOn' %}
+    <tr>
+      <td class="c"><button type="button" class="fav-star on" data-vfav="{{ v.moid }}" title="Favorilerden çıkar" aria-pressed="true">★</button></td>
+      <td style="white-space:nowrap">{{ power(v.power_state) }}</td>
+      <td><a href="{{ url_for('vm_page', moid=v.moid) }}"><b>{{ v.name }}</b></a></td>
+      <td>{{ v.host_name or '-' }}</td><td>{{ v.ip or '-' }}</td>
+      <td style="min-width:140px">{{ bar(m.cpu_pct) if on else '-' }}</td>
+      <td style="min-width:140px">{{ bar(m.mem_pct) if on else '-' }}</td>
+      <td class="r {{ 'hot-c' if (m.ready_pct or 0) >= 10 else ('hot-w' if (m.ready_pct or 0) >= 5 else '') }}">{{ (m.ready_pct|num(2) ~ ' %') if on and m.ready_pct is number else '-' }}</td>
+      <td class="r {{ 'hot-c' if (m.disk_lat_ms or 0) >= 50 else ('hot-w' if (m.disk_lat_ms or 0) >= 20 else '') }}">{{ (m.disk_lat_ms|num(0) ~ ' ms') if on and m.disk_lat_ms is number else '-' }}</td>
+      <td class="r">{{ ((m.net_rx_kbps or 0) + (m.net_tx_kbps or 0))|num(0) if on and m.net_rx_kbps is number else '-' }}</td>
+      <td class="r">{{ v.num_cpu or '-' }}</td><td class="r">{{ ((v.mem_mb or 0) / 1024)|num(1) }}</td>
+      <td>{% if v.mon %}<span class="badge {{ 'b-crit' if v.mon.crit else ('b-warn' if v.mon.warn else ('b-ok' if v.mon.ok == v.mon.n else 'b-off')) }}">{% if v.mon.crit %}{{ v.mon.crit }} kritik{% elif v.mon.warn %}{{ v.mon.warn }} uyarı{% else %}{{ v.mon.ok }}/{{ v.mon.n }} normal{% endif %}</span>{% else %}<span class="muted">-</span>{% endif %}</td>
+      <td class="r">{% if v.alarm %}<span class="badge {{ 'b-crit' if v.alarm == 2 else 'b-warn' }}">{{ v.alarm_n }}</span>{% else %}<span class="muted">0</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% else %}
+<div class="card muted">Henüz favori VM yok. Favori eklemek için <a href="{{ url_for('vms_page') }}">Sanal Makineler</a> listesindeki <span class="fav-star">☆</span> işaretine basın.</div>
+{% endif %}

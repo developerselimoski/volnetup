@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="{{ LANG }}">
+{% from "_flags.html" import langsw, FLAGS with context %}
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf" content="{{ csrf_token() }}">
+<title>İlk kurulum · Volnetup</title>
+<script>(function(){let t=null;try{t=localStorage.getItem('vmmonTheme')}catch(e){}if(!t)t=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.dataset.theme=t})();</script>
+<link rel="icon" href="{{ url_for('static', filename='favicon.ico') }}" sizes="any">
+<link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+<style>
+  .su-wrap{max-width:980px;margin:0 auto;padding:28px 18px 60px}
+  .su-head{display:flex;align-items:center;gap:16px;background:var(--side);color:var(--side-text);border-radius:10px;padding:16px 22px;margin-bottom:18px}
+  .su-head img{width:74px;height:auto}
+  .su-head h1{margin:0;color:#fff;font-size:22px}
+  .su-head p{margin:2px 0 0;color:#8d98ab;font-size:13px}
+  .su-head p b{color:var(--side-head);font-weight:600}
+  .su-head .spacer{flex:1}
+  .su-head form button{background:none;border:1px solid #34425a;color:#cfd7e3;border-radius:6px;padding:5px 10px;cursor:pointer;font:inherit;font-size:12px}
+  .su-cur{background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:10px 14px;margin-bottom:14px}
+  .su-ok{color:var(--ok);font-weight:600}
+  .sumkv b{font-weight:600}
+  .su-done{text-align:center;padding:40px 20px}
+  .su-done .spin{width:42px;height:42px;border:4px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:sp 1s linear infinite;margin:0 auto 18px}
+  @keyframes sp{to{transform:rotate(360deg)}}
+  .corp{position:static;display:inline-block}
+</style>
+</head>
+<body>
+<div class="su-wrap">
+  <div class="su-head">
+    <img src="{{ url_for('static', filename='login-monitor.png') }}" alt="">
+    <div><h1>Volnetup ilk kurulum</h1><p><b>Monitoring</b> Tool · Bu sihirbaz bir kez çalışır; ayarlar bitince sunucu yeniden başlatılır.</p></div>
+    <span class="spacer"></span>
+    {{ langsw('su-lang', '/setup') }}
+  </div>
+
+  <div class="card" id="wizard">
+    <div class="wz-steps" id="steps">
+      <div data-s="1"><b>1</b>Parola</div>
+      <div data-s="2"><b>2</b>vCenter</div>
+      <div data-s="3"><b>3</b>Ağ ayarları</div>
+      <div data-s="4"><b>4</b>Saat &amp; NTP</div>
+      <div data-s="5"><b>5</b>E-posta</div>
+      <div data-s="6"><b>6</b>Port</div>
+      <div data-s="7"><b>7</b>Özet</div>
+    </div>
+    <div class="alertbar" id="agentOff" style="display:none">Sunucu yardımcı servisi yanıt vermiyor. Sunucu yeni açıldıysa bir dakika bekleyip sayfayı yenileyin.</div>
+
+    
+    <section data-p="1">
+      <div class="wz-q">
+        <h3>Arayüz ve sistem dili<span class="spacer"></span><span class="yn">{% for c in ('tr', 'en') %}<a class="{{ 'on' if LANG == c }}" href="{{ url_for('set_lang', code=c, next='/setup') }}"><span class="yflag">{{ FLAGS[c]|safe }}</span>{{ LANG_NAMES[c] }}</a>{% endfor %}</span></h3>
+        <p class="desc">Panelin ve alarm e-postalarının dili. Sonradan değiştirilebilir.</p>
+      </div>
+      <div class="wz-q">
+        <h3>Yönetici parolasını belirleyin</h3>
+        <p class="desc">Kurulum bitince panele <b>admin</b> kullanıcı adı ve burada belirlediğiniz parolayla giriş yapacaksınız (en az 8 karakter; varsayılan parola Volans kullanılamaz).</p>
+        <div class="sub form-row" style="margin-bottom:0">
+          <div><label>Yeni parola</label><input type="password" id="pw" autocomplete="new-password"></div>
+          <div><label>Yeni parola (tekrar)</label><input type="password" id="pw2" autocomplete="new-password"></div>
+        </div>
+      </div>
+      <div class="wz-q">
+        <h3>Sunucu (işletim sistemi) parolası<span class="spacer"></span><span class="yn" data-k="ospw_same"><button data-v="1">Panel parolasıyla aynı</button><button data-v="0">Farklı parola</button></span></h3>
+        <p class="desc">Sunucunun konsol/SSH kullanıcısı <b id="osUser">volans</b> (varsayılan parolası da Volans) bu parolayla değiştirilir.</p>
+        <div class="sub form-row" data-show="ospw_same=0" style="margin-bottom:0">
+          <div><label>Sunucu parolası</label><input type="password" id="ospw" autocomplete="new-password"></div>
+          <div><label>Sunucu parolası (tekrar)</label><input type="password" id="ospw2" autocomplete="new-password"></div>
+        </div>
+      </div>
+    </section>
+
+    
+    <section data-p="2" style="display:none">
+      <div class="wz-q">
+        <h3>Şimdi bir vCenter eklemek ister misiniz?<span class="spacer"></span><span class="yn" data-k="vc"><button data-v="1">Evet</button><button data-v="0">Hayır, sonra eklerim</button></span></h3>
+        <p class="desc">Sanal makinelerin izlenebilmesi için en az bir vCenter ya da ESXi host gerekir. İsterseniz sonradan Ayarlar → vCenter'dan da ekleyebilirsiniz. Sadece izleme için Read-only yetkili bir kullanıcı yeterlidir.</p>
+        <div class="sub" data-show="vc=1">
+          <div class="form-row">
+            <div><label>Ad (listelerde görünür)</label><input id="vc_name" placeholder="Merkez vCenter"></div>
+            <div><label>Adres (IP veya FQDN)</label><input id="vc_host" placeholder="172.16.9.100"></div>
+            <div><label>Port</label><input id="vc_port" value="443"></div>
+          </div>
+          <div class="form-row">
+            <div><label>Kullanıcı adı</label><input id="vc_user" placeholder="administrator@vsphere.local" autocomplete="off"></div>
+            <div><label>Parola</label><input id="vc_pass" type="password" autocomplete="new-password"></div>
+          </div>
+          <div class="btns" style="align-items:center"><button type="button" class="btn" id="vcTest">Bağlantıyı test et</button><span id="vcRes" class="small"></span></div>
+        </div>
+      </div>
+    </section>
+
+    
+    <section data-p="3" style="display:none">
+      <div class="su-cur small" id="netCur">Ağ bilgileri yükleniyor...</div>
+      <div class="form-row">
+        <div><label>Hostname</label><input id="hostname" placeholder="volnetup"></div>
+        <div><label>Ağ kartı</label><select id="iface"></select></div>
+      </div>
+      <div class="wz-q">
+        <h3>IP adresi nasıl alınsın?<span class="spacer"></span><span class="yn" data-k="mode"><button data-v="dhcp">Otomatik (DHCP)</button><button data-v="static">Statik IP</button></span></h3>
+        <p class="desc" data-show="mode=dhcp">Sunucu şu an DHCP'den aldığı adresi kullanıyor. DHCP sunucunuzda bu sunucu için rezervasyon yapmanız önerilir.</p>
+        <div class="sub form-row" data-show="mode=static" style="margin-bottom:0">
+          <div><label>IP adresi / maske</label><input id="addr" placeholder="10.35.40.100/24"></div>
+          <div><label>Gateway</label><input id="gw" placeholder="10.35.40.1"></div>
+        </div>
+      </div>
+      <div class="form-row">
+        <div><label>DNS sunucuları (virgülle, en fazla 3)</label><input id="dns" placeholder="172.16.9.254, 172.16.9.253"></div>
+        <div><label>Arama domaini (virgülle, isteğe bağlı)</label><input id="search" placeholder="sirket.local"></div>
+      </div>
+      <p class="muted small" style="margin:0">DHCP seçiliyken DNS alanlarını doldurursanız DHCP'nin verdiği DNS yerine bunlar kullanılır. Ağ ayarları yeniden başlatmadan sonra geçerli olur.</p>
+    </section>
+
+    
+    <section data-p="4" style="display:none">
+      <div class="form-row">
+        <div><label>Saat dilimi</label><select id="tz">{% for z in zones %}<option>{{ z }}</option>{% endfor %}</select></div>
+        <div><label>NTP sunucuları (virgülle, en fazla 4)</label><input id="ntp" placeholder="172.16.9.254, tr.pool.ntp.org"></div>
+      </div>
+      <p class="muted small" style="margin:0">Performans verilerinin doğru zamanla kaydedilmesi için sunucunun saati doğru olmalı. Etki alanı denetleyiciniz (DC) varsa NTP sunucusu olarak onu yazmanız önerilir. Boş bırakılırsa Ubuntu'nun varsayılan NTP sunucuları kullanılır (internet erişimi gerekir).</p>
+    </section>
+
+    
+    <section data-p="5" style="display:none">
+      <div class="wz-q">
+        <h3>Alarm bildirimleri için e-posta ayarlansın mı?<span class="spacer"></span><span class="yn" data-k="mail"><button data-v="1">Evet</button><button data-v="0">Hayır, sonra ayarlarım</button></span></h3>
+        <p class="desc">Alarm açıldığında ve kapandığında e-posta gönderilir. Sonradan Ayarlar → E-posta'dan da değiştirebilirsiniz.</p>
+        <div class="sub" data-show="mail=1">
+          <div class="form-row">
+            <div><label>SMTP sunucusu</label><input id="m_host" placeholder="smtp.office365.com"></div>
+            <div><label>Port</label><input id="m_port" value="587"></div>
+            <div><label>Güvenlik</label><select id="m_sec"><option value="starttls">STARTTLS</option><option value="ssl">SSL/TLS</option><option value="none">Yok</option></select></div>
+          </div>
+          <div class="form-row">
+            <div><label>Kullanıcı adı (boşsa kimlik doğrulama yok)</label><input id="m_user" autocomplete="off"></div>
+            <div><label>Parola</label><input id="m_pass" type="password" autocomplete="new-password"></div>
+          </div>
+          <div class="form-row">
+            <div><label>Gönderen adresi</label><input id="m_from" placeholder="volnetup@sirket.com"></div>
+            <div><label>Alıcılar (virgülle)</label><input id="m_to" placeholder="it@sirket.com"></div>
+          </div>
+          <div class="btns" style="align-items:center">
+            <label class="check"><input type="checkbox" id="m_verify" checked> Sunucu sertifikasını doğrula</label>
+            <span class="spacer"></span><span id="mRes" class="small"></span><button type="button" class="btn" id="mTest">Test e-postası gönder</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    
+    <section data-p="6" style="display:none">
+      <div class="wz-q">
+        <h3>Web arayüzü hangi porttan yayın yapsın?</h3>
+        <p class="desc">Varsayılan <b>443</b>'tür (adres portsuz yazılır: https://sunucu). Başka bir port isterseniz yazın; portun boş olup olmadığı kontrol edilir.</p>
+        <div class="sub btns" style="align-items:center">
+          <input id="port" type="number" min="1" max="65535" value="443" style="width:120px">
+          <button type="button" class="btn sm" data-port="443">443</button><button type="button" class="btn sm" data-port="8443">8443</button><button type="button" class="btn sm" data-port="9443">9443</button>
+          <button type="button" class="btn" id="portCheck">Kontrol et</button><span id="portRes" class="small"></span>
+        </div>
+      </div>
+    </section>
+
+    
+    <section data-p="7" style="display:none">
+      <p style="margin-top:0">Aşağıdaki ayarlar uygulanacak ve sunucu <b>yeniden başlatılacak</b>. Yeniden başlatma 1-2 dakika sürer; sonra panel yeni adresten açılır.</p>
+      <div class="sumkv" id="summary"></div>
+      <div class="hint" id="sumWarn" style="display:none"></div>
+    </section>
+
+    <div class="wz-foot">
+      <button type="button" class="btn" id="back">← Geri</button>
+      <span class="spacer"></span>
+      <span class="muted small" id="footNote"></span>
+      <button type="button" class="btn p" id="next">İleri →</button>
+    </div>
+  </div>
+
+  <div class="card su-done" id="done" style="display:none">
+    <div class="spin"></div>
+    <h2 style="margin:0 0 8px">Kurulum tamamlandı, sunucu yeniden başlatılıyor</h2>
+    <p class="muted" id="doneTxt" style="margin:0 0 12px"></p>
+    <ul class="small" id="doneSteps" style="text-align:left;display:inline-block;margin:0 0 12px"></ul>
+    <p id="doneLink"></p>
+  </div>
+</div>
+<script src="{{ url_for('app_js', lang=LANG) }}"></script>
+<script>
+const $ = id => document.getElementById(id);
+const S = {ospw_same: '1', vc: '1', mode: 'dhcp', mail: '0'};
+let step = 1, maxStep = 1, INFO = null, vcOk = false, busy = false;
+
+function syncYN() {
+  document.querySelectorAll('.yn').forEach(g => g.querySelectorAll('button').forEach(b => b.classList.toggle('on', S[g.dataset.k] === b.dataset.v)));
+  document.querySelectorAll('[data-show]').forEach(el => {
+    const [k, v] = el.dataset.show.split('=');
+    el.style.display = S[k] === v ? '' : 'none';
+  });
+}
+document.querySelectorAll('.yn').forEach(g => g.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  S[g.dataset.k] = b.dataset.v; syncYN();
+}));
+syncYN();
+
+const split = v => v.split(/[,;\s]+/).map(x => x.trim()).filter(Boolean);
+const cidrOf = i => (i.addresses || [])[0] || '';
+
+async function loadInfo() {
+  try { INFO = await api('/api/setup/info'); } catch (e) { toast(e.message, true); return; }
+  $('agentOff').style.display = INFO.agent_online ? 'none' : '';
+  const ap = INFO.appliance || {};
+  $('osUser').textContent = ap.os_user || 'volans';
+  $('hostname').value = INFO.hostname || 'volnetup';
+  const ifs = INFO.interfaces || [];
+  $('iface').innerHTML = ifs.map(i => `<option value="${esc(i.name)}">${esc(i.name)} (${esc(cidrOf(i) || 'IP yok')})</option>`).join('');
+  fillIf();
+  $('tz').value = ap.timezone || 'Europe/Istanbul';
+  if (!$('tz').value) $('tz').value = 'Europe/Istanbul';
+  $('ntp').value = (ap.ntp || []).join(', ');
+  $('port').value = (INFO.web && INFO.web.port) || 443;
+}
+function fillIf() {
+  const i = (INFO.interfaces || []).find(x => x.name === $('iface').value);
+  if (!i) { $('netCur').textContent = 'Ağ kartı bulunamadı.'; return; }
+  const c = i.configured || {};
+  S.mode = c.dhcp4 === false ? 'static' : 'dhcp'; syncYN();
+  $('addr').value = (c.addresses || [])[0] || cidrOf(i);
+  $('gw').value = c.gateway || INFO.gateway || '';
+  $('dns').value = ((c.dns && c.dns.length) ? c.dns : (i.dns_live || [])).join(', ');
+  $('search').value = ((c.search && c.search.length) ? c.search : (i.search_live || [])).join(', ');
+  $('netCur').innerHTML = `<b>Şu anki durum:</b> ${esc(i.name)} · IP <b>${esc(cidrOf(i) || 'yok')}</b> ${c.dhcp4 === false ? '(statik)' : '(DHCP)'} · gateway ${esc(INFO.gateway || '-')} · DNS ${esc((i.dns_live || []).join(', ') || '-')} · hostname <b>${esc(INFO.hostname || '-')}</b>`;
+}
+$('iface').onchange = fillIf;
+
+function vcBody() {
+  return {name: $('vc_name').value.trim(), host: $('vc_host').value.trim(), port: $('vc_port').value.trim() || 443,
+          username: $('vc_user').value.trim(), password: $('vc_pass').value};
+}
+function mailBody() {
+  return {host: $('m_host').value.trim(), port: $('m_port').value.trim(), security: $('m_sec').value, user: $('m_user').value.trim(),
+          password: $('m_pass').value, sender: $('m_from').value.trim(), to: $('m_to').value.trim(), verify: $('m_verify').checked};
+}
+function systemBody() {
+  const st = S.mode === 'static';
+  return {hostname: $('hostname').value.trim(), iface: $('iface').value, mode: S.mode,
+          address: st ? $('addr').value.trim() : '', gateway: st ? $('gw').value.trim() : '',
+          dns: split($('dns').value), search: split($('search').value),
+          timezone: $('tz').value, ntp: split($('ntp').value), port: parseInt($('port').value, 10)};
+}
+['vc_host', 'vc_port', 'vc_user', 'vc_pass'].forEach(id => $(id).addEventListener('input', () => { vcOk = false; $('vcRes').textContent = ''; }));
+
+async function testVc() {
+  const b = vcBody();
+  if (!b.host || !b.username || !b.password) { toast('vCenter adresi, kullanıcı adı ve parolası gerekli', true); return false; }
+  $('vcRes').innerHTML = '<span class="muted">Bağlanılıyor...</span>'; $('vcTest').disabled = true;
+  try {
+    const r = await api('/api/setup/vcenter-test', {method: 'POST', body: b});
+    $('vcRes').innerHTML = `<span class="su-ok">Bağlantı başarılı:</span> ${esc(r.product)} · ${r.hosts} host, ${r.vms} VM`;
+    vcOk = true;
+  } catch (e) { $('vcRes').innerHTML = `<span style="color:var(--crit)">${esc(e.message)}</span>`; vcOk = false; }
+  $('vcTest').disabled = false;
+  return vcOk;
+}
+$('vcTest').onclick = testVc;
+$('mTest').onclick = async () => {
+  const m = mailBody();
+  if (!m.host || !m.to) return toast('SMTP sunucusu ve alıcı gerekli', true);
+  $('mRes').innerHTML = '<span class="muted">Gönderiliyor...</span>'; $('mTest').disabled = true;
+  try { await api('/api/setup/smtp-test', {method: 'POST', body: m}); $('mRes').innerHTML = `<span class="su-ok">Test e-postası gönderildi (${esc(m.to)})</span>`; }
+  catch (e) { $('mRes').innerHTML = `<span style="color:var(--crit)">${esc(e.message)}</span>`; }
+  $('mTest').disabled = false;
+};
+document.querySelectorAll('[data-port]').forEach(b => b.onclick = () => { $('port').value = b.dataset.port; $('portRes').textContent = ''; });
+async function checkPort() {
+  const p = parseInt($('port').value, 10);
+  if (!p || p < 1 || p > 65535) { toast('1-65535 arasında bir port girin', true); return false; }
+  $('portRes').innerHTML = '<span class="muted">Kontrol ediliyor...</span>';
+  try { const r = await api('/api/setup/port', {method: 'POST', body: {port: p}}); $('portRes').innerHTML = `<span class="su-ok">${esc(r.message)}</span>`; return true; }
+  catch (e) { $('portRes').innerHTML = `<span style="color:var(--crit)">${esc(e.message)}</span>`; return false; }
+}
+$('portCheck').onclick = checkPort;
+
+async function validate(s) {
+  if (s === 1) {
+    const p = $('pw').value;
+    if (p.length < 8) return 'Yeni parola en az 8 karakter olmalı';
+    if (p === 'Volans') return 'Varsayılan parolayı kullanamazsınız';
+    if (p !== $('pw2').value) return 'Parolalar eşleşmiyor';
+    if (S.ospw_same === '0') {
+      if ($('ospw').value.length < 8) return 'Sunucu parolası en az 8 karakter olmalı';
+      if ($('ospw').value !== $('ospw2').value) return 'Sunucu parolaları eşleşmiyor';
+      if ($('ospw').value.includes(':')) return "Sunucu parolası ':' içeremez";
+    } else if (p.includes(':')) return "Sunucu parolası olarak da kullanılacağı için parola ':' içeremez";
+  }
+  if (s === 2 && S.vc === '1') {
+    if (!vcOk && !(await testVc())) {
+      if (!confirm('vCenter bağlantısı başarısız. Yine de bu bilgilerle kaydedilsin mi?\n(İptal: bilgileri düzeltin ya da "Hayır, sonra eklerim"i seçin)')) return '';
+    }
+  }
+  if (s === 3) {
+    if (!/^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test($('hostname').value.trim())) return 'Geçersiz hostname (harf, rakam ve "-"; en fazla 63 karakter)';
+    if (!$('iface').value) return 'Ağ kartı bulunamadı';
+    if (S.mode === 'static') {
+      if (!/^\d+\.\d+\.\d+\.\d+\/\d+$/.test($('addr').value.trim())) return 'IP adresini maskeyle girin (örn. 10.35.40.100/24)';
+      if (!/^\d+\.\d+\.\d+\.\d+$/.test($('gw').value.trim())) return 'Gateway girin';
+    }
+    if (split($('dns').value).length > 3) return 'En fazla 3 DNS sunucusu girilebilir';
+  }
+  if (s === 5 && S.mail === '1') {
+    if (!$('m_host').value.trim() || !$('m_to').value.trim()) return 'SMTP sunucusu ve alıcı gerekli';
+  }
+  if (s === 6) {
+    if (!(await checkPort())) return 'Seçilen port kullanılamıyor';
+  }
+  return null;
+}
+
+function renderSummary() {
+  const sy = systemBody(), vc = vcBody(), m = mailBody();
+  const port = sy.port, ip = sy.mode === 'static' ? sy.address.split('/')[0] : null;
+  const url = ip ? `https://${ip}${port === 443 ? '' : ':' + port}` : null;
+  $('summary').innerHTML = `
+    <div>Panel parolası</div><div>Değiştirilecek (kullanıcı: admin)</div>
+    <div>Sunucu parolası</div><div>${S.ospw_same === '1' ? 'Panel parolasıyla aynı' : 'Ayrı parola'} (kullanıcı: ${esc($('osUser').textContent)})</div>
+    <div>vCenter</div><div>${S.vc === '1' ? `${esc(vc.name || vc.host)} · ${esc(vc.host)}:${esc(vc.port)} · ${esc(vc.username)} ${vcOk ? '<span class="su-ok">(test başarılı)</span>' : '<span style="color:var(--warn)">(test edilmedi / başarısız)</span>'}` : 'Eklenmeyecek'}</div>
+    <div>Hostname</div><div><b>${esc(sy.hostname)}</b></div>
+    <div>IP adresi</div><div>${sy.mode === 'static' ? `<b>${esc(sy.address)}</b> · gateway ${esc(sy.gateway)}` : 'DHCP (otomatik)'} · ${esc(sy.iface)}</div>
+    <div>DNS</div><div>${esc(sy.dns.join(', ') || (sy.mode === 'dhcp' ? 'DHCP\'den' : '-'))}${sy.search.length ? ' · arama: ' + esc(sy.search.join(', ')) : ''}</div>
+    <div>Saat dilimi</div><div>${esc(sy.timezone)}</div>
+    <div>NTP</div><div>${esc(sy.ntp.join(', ') || 'Ubuntu varsayılanı')}</div>
+    <div>E-posta</div><div>${S.mail === '1' ? `${esc(m.host)}:${esc(m.port)} → ${esc(m.to)}` : 'Ayarlanmayacak'}</div>
+    <div>Web portu</div><div><b>${port}</b></div>
+    <div>Yeni adres</div><div>${url ? `<b>${esc(url)}</b>` : 'DHCP\'nin vereceği IP (sunucu konsolunda görünür)'}</div>`;
+  const warn = [];
+  if (sy.mode === 'static' && ip !== location.hostname) warn.push(`IP adresi değişiyor: yeniden başlatmadan sonra panele <b>${esc(url)}</b> adresinden ulaşın. Bu bilgisayarın yeni ağa erişimi olduğundan emin olun.`);
+  if (sy.mode === 'dhcp') warn.push('DHCP seçili: yeniden başlatmadan sonra IP değişebilir. Yeni adres sunucunun konsol ekranında yazar.');
+  $('sumWarn').innerHTML = warn.join('<br>'); $('sumWarn').style.display = warn.length ? '' : 'none';
+}
+
+async function finish() {
+  if (busy) return;
+  if (!confirm('Ayarlar uygulanacak ve sunucu yeniden başlatılacak. Devam edilsin mi?')) return;
+  busy = true; $('next').disabled = true; $('next').textContent = 'Uygulanıyor...';
+  const sy = systemBody();
+  const body = {password: $('pw').value, password2: $('pw2').value,
+    os_password: S.ospw_same === '1' ? '' : $('ospw').value,
+    vcenter: S.vc === '1' ? vcBody() : null, smtp: S.mail === '1' ? mailBody() : null, system: sy};
+  try {
+    const r = await api('/api/setup/finish', {method: 'POST', body});
+    $('wizard').style.display = 'none'; $('done').style.display = '';
+    $('doneSteps').innerHTML = (r.steps || []).map(x => `<li>${esc(x)}</li>`).join('');
+    const port = r.port || sy.port;
+    const host = sy.mode === 'static' ? sy.address.split('/')[0] : location.hostname;
+    const url = `https://${host}${+port === 443 ? '' : ':' + port}`;
+    $('doneTxt').innerHTML = `Sunucu yeniden başlıyor. Hazır olduğunda otomatik olarak <b>${esc(url)}</b> adresine yönlendirileceksiniz (1-2 dakika).`;
+    $('doneLink').innerHTML = `Giriş: kullanıcı adı <b>admin</b> ve belirlediğiniz parola.<br>Yönlendirme olmazsa: <a href="${esc(url)}/login">${esc(url)}/login</a>` +
+      (sy.mode === 'dhcp' ? '<br><span class="muted small">DHCP ile IP değiştiyse yeni adres sunucunun konsol ekranında yazar.</span>' : '');
+    const started = Date.now();
+    const poll = async () => {
+      if (Date.now() - started > 30000) {
+        try { await fetch(url + '/healthz?' + Date.now(), {mode: 'no-cors', cache: 'no-store'}); location.href = url + '/login'; return; } catch (e) {}
+      }
+      if (Date.now() - started > 300000) return;
+      setTimeout(poll, 4000);
+    };
+    setTimeout(poll, 4000);
+  } catch (e) {
+    toast(e.message, true);
+    busy = false; $('next').disabled = false; $('next').textContent = 'Kurulumu tamamla ve yeniden başlat';
+  }
+}
+
+function show(s) {
+  step = s; maxStep = Math.max(maxStep, s);
+  document.querySelectorAll('section[data-p]').forEach(p => p.style.display = +p.dataset.p === s ? '' : 'none');
+  document.querySelectorAll('#steps div').forEach(d => { const n = +d.dataset.s; d.className = n === s ? 'on' : n <= maxStep ? 'done' : ''; });
+  $('back').style.visibility = s === 1 ? 'hidden' : '';
+  $('next').textContent = s === 7 ? 'Kurulumu tamamla ve yeniden başlat' : 'İleri →';
+  $('footNote').textContent = `Adım ${s} / 7`;
+  if (s === 7) renderSummary();
+  window.scrollTo(0, 0);
+}
+$('next').addEventListener('click', async () => {
+  if (step === 7) return finish();
+  $('next').disabled = true;
+  const err = await validate(step);
+  $('next').disabled = false;
+  if (err === '') return;
+  if (err) return toast(err, true);
+  if (step === 6) {
+    try { await api('/api/setup/check', {method: 'POST', body: {system: systemBody()}}); }
+    catch (e) { return toast(e.message, true); }
+  }
+  show(step + 1);
+});
+$('back').addEventListener('click', () => show(step - 1));
+$('steps').addEventListener('click', e => {
+  const d = e.target.closest('div[data-s]'); if (!d) return;
+  const n = +d.dataset.s; if (n < step) show(n);
+});
+loadInfo();
+show(1);
+</script>
+</body>
+</html>

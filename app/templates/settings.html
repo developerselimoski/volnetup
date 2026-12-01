@@ -1,0 +1,589 @@
+{% extends "base.html" %}
+{% block title %}Ayarlar{% endblock %}
+{% block content %}
+<style>
+  .tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:16px;flex-wrap:wrap}
+  .tabs button{border:0;background:none;padding:9px 14px;cursor:pointer;font:inherit;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px}
+  .tabs button.on{color:var(--accent);border-bottom-color:var(--accent);font-weight:600}
+  #stabs button{display:inline-flex;align-items:center;gap:7px}
+  #stabs button svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+</style>
+<div class="topline"><h1>Ayarlar</h1></div>
+<div class="tabs" id="stabs">
+  <button data-t="vcenter"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.01M7 17.5h.01M11 6.5h6M11 17.5h6"/></svg>vCenter</button>
+  <button data-t="eposta"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>E-posta</button>
+  <button data-t="izleme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>VM içi izleme</button>
+  <button data-t="kimlik"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M10.8 12.2L20 3M16 7l3 3M14 9l2 2"/></svg>Kimlik bilgileri</button>
+  <button data-t="guac"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8M12 17v4M10 8.5l3.5 2-3.5 2z"/></svg>Guacamole</button>
+  <button data-t="sunucu"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M8 6h8M8 10h8M12 17h.01"/></svg>Sunucu</button>
+  <button data-t="web"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>Web sunucu</button>
+  <button data-t="sistem"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></svg>Sistem bilgisi</button>
+</div>
+<div data-p="vcenter">
+<div class="card">
+  <h2>vCenter / ESXi bağlantıları</h2>
+  <p class="muted small" style="margin-top:-6px">Birden fazla vCenter ya da tek başına ESXi host eklenebilir. Her biri ayrı izlenir; VM, host ve datastore listelerinde hangi vCenter'a ait oldukları görünür. Parolalar şifreli saklanır.</p>
+  <table>
+    <thead><tr><th>Ad</th><th>Adres</th><th>Kullanıcı</th><th>Ürün</th><th>Durum</th><th>Son veri</th><th></th></tr></thead>
+    <tbody>
+    {% for v in vclist %}
+      <tr class="{{ '' if v.enabled else 'muted' }}">
+        <td><b>{{ v.name }}</b><div class="muted small">#{{ v.id }} · {{ v.n_vms }} VM</div></td>
+        <td><code>{{ v.host }}{% if v.port != 443 %}:{{ v.port }}{% endif %}</code></td>
+        <td><code>{{ v.username }}</code></td>
+        <td class="small">{{ v.product or '-' }}</td>
+        <td>{% if not v.enabled %}<span class="badge b-off">kapalı</span>
+            {% elif v.last_error %}<span class="badge b-crit" title="{{ v.last_error }}">hata</span><div class="small hot-c wrap" style="max-width:320px">{{ v.last_error }}</div>
+            {% elif v.last_ok %}<span class="badge b-ok">bağlı</span>{% if v.counts %}<div class="muted small">{{ v.counts }}</div>{% endif %}
+            {% else %}<span class="badge">bekliyor</span>{% endif %}</td>
+        <td class="small">{{ v.last_ok|local if v.last_ok else '-' }}</td>
+        <td><div class="btns" style="justify-content:flex-end;flex-wrap:nowrap">
+          <button type="button" class="btn sm" data-vedit='{{ {"id": v.id, "name": v.name, "host": v.host, "port": v.port, "username": v.username, "enabled": v.enabled}|tojson }}'>Düzenle</button>
+          <form method="post" action="{{ url_for('vcenter_delete', vid=v.id) }}" data-confirm="'{{ v.name }}' kaldırılsın mı? VM, host ve datastore'ları listelerden kalkar; geçmiş veriler saklama süresi dolunca silinir."><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="btn sm d">Sil</button></form>
+        </div></td>
+      </tr>
+    {% else %}<tr><td colspan="7" class="muted">Henüz vCenter yok. Aşağıdan ekleyin.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  <h2 style="margin-top:18px" id="vf_title">Yeni vCenter / ESXi</h2>
+  <form method="post" id="vf" action="{{ url_for('vcenter_create') }}" autocomplete="off">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <div class="form-row">
+      <div><label>Ad (listelerde görünür)</label><input name="name" required placeholder="Merkez vCenter"></div>
+      <div><label>Adres (IP veya FQDN)</label><input name="host" required placeholder="172.16.9.100"></div>
+      <div><label>Port</label><input name="port" value="443"></div>
+      <div><label>Kullanıcı adı</label><input name="username" required placeholder="administrator@vsphere.local"></div>
+      <div><label id="vf_pwl">Parola</label><input name="password" type="password" autocomplete="new-password"></div>
+    </div>
+    <div class="btns" style="align-items:center">
+      <label class="check"><input type="checkbox" name="enabled" checked> Etkin (veri toplansın)</label>
+      <label class="check" style="margin-left:14px"><input type="checkbox" name="force"> Bağlantı testi başarısız olsa da kaydet</label>
+      <span class="spacer"></span>
+      <button type="button" class="btn" id="vf_test">Bağlantıyı test et</button>
+      <button class="btn p" id="vf_btn">Ekle</button><button type="button" class="btn" id="vf_cancel" style="display:none">Vazgeç</button>
+    </div>
+    <div id="vf_res" style="margin-top:10px"></div>
+  </form>
+  <p class="muted small">Kaydederken bağlantı otomatik test edilir. VM işlemleri (aç/kapat, snapshot) ve VMware Tools ile VM içi izleme için kullanıcının bu yetkilere sahip olması gerekir; sadece izleme için Read-only rolü yeterlidir.</p>
+</div>
+</div>
+<div data-p="eposta" style="display:none">
+<div class="card">
+  <h2>Sistem dili</h2>
+  <form method="post" action="{{ url_for('settings_lang') }}" class="btns" style="align-items:center">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <select name="system_lang" style="width:auto">{% for c, n in LANG_NAMES.items() %}<option value="{{ c }}" {{ 'selected' if info.system_lang == c }}>{{ n }}</option>{% endfor %}</select>
+    <button class="btn p">Kaydet</button>
+  </form>
+  <p class="muted small" style="margin-bottom:0">Alarm e-postaları ve otomatik metinler bu dilde oluşturulur. Raporlar indiren kullanıcının dilindedir.</p>
+</div>
+<div class="card">
+  <h2>E-posta (SMTP) bildirimleri</h2>
+  <form method="post">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <div class="form-row">
+      <div><label>SMTP sunucusu</label><input name="smtp_host" value="{{ cfg.smtp_host or '' }}" placeholder="smtp.office365.com"></div>
+      <div><label>Port</label><input name="smtp_port" value="{{ cfg.smtp_port or '587' }}"></div>
+      <div><label>Güvenlik</label><select name="smtp_security">
+        {% for k, l in [('starttls','STARTTLS (587)'),('ssl','SSL/TLS (465)'),('none','Yok (25)')] %}<option value="{{ k }}" {{ 'selected' if (cfg.smtp_security or 'starttls')==k }}>{{ l }}</option>{% endfor %}</select></div>
+    </div>
+    <div class="form-row">
+      <div><label>Kullanıcı adı (boşsa kimlik doğrulama yapılmaz)</label><input name="smtp_user" value="{{ cfg.smtp_user or '' }}" autocomplete="off"></div>
+      <div><label>Şifre {% if cfg.smtp_pass %}(kayıtlı; değiştirmek için yazın){% endif %}</label><input name="smtp_pass" type="password" autocomplete="new-password"></div>
+    </div>
+    <div class="form-row">
+      <div><label>Gönderen adresi</label><input name="smtp_from" value="{{ cfg.smtp_from or '' }}" placeholder="vmmon@firma.com"></div>
+      <div><label>Alıcılar (virgülle ayırın)</label><input name="smtp_to" value="{{ cfg.smtp_to or '' }}" placeholder="it@firma.com, alper@firma.com"></div>
+    </div>
+    <div class="btns" style="margin-bottom:14px">
+      <label class="check"><input type="checkbox" name="smtp_enabled" {{ 'checked' if cfg.smtp_enabled == '1' }}> Alarm e-postalarını gönder</label>
+      <label class="check" style="margin-left:14px"><input type="checkbox" name="smtp_verify" {{ 'checked' if (cfg.smtp_verify or '1') == '1' }}> TLS sertifikasını doğrula</label>
+    </div>
+    <div class="btns"><button class="btn p">Kaydet</button>
+      <button class="btn" formaction="{{ url_for('test_mail') }}">Test e-postası gönder</button></div>
+  </form>
+  {% if info.mail_error %}<div class="flash error" style="margin-top:14px">Son e-posta hatası: {{ info.mail_error }}</div>{% endif %}
+  <p class="muted small">Test e-postası, kayıtlı ayarlarla gönderilir; önce kaydedin. Aynı toplama döngüsünde açılan/kapanan alarmlar tek e-postada toplanır.</p>
+</div>
+</div>
+<div data-p="izleme" style="display:none">
+<div class="card">
+  <h2>VM içi izleme</h2>
+  <form method="post" action="{{ url_for('settings_monitor') }}" class="btns" style="align-items:end">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <div><label>Kontrol aralığı (dakika)</label><input name="monitor_interval_min" type="number" min="1" max="1440" value="{{ info.monitor_interval }}" style="width:120px"></div>
+    <button class="btn p">Kaydet</button>
+    <span class="muted small">Ping, port, servis, disk, CPU ve RAM kontrolleri bu aralıkla çalışır. Son izleme döngüsü: {{ info.monitor_last_loop|local if info.monitor_last_loop else 'henüz yok' }}</span>
+  </form>
+</div>
+</div>
+<div data-p="kimlik" style="display:none">
+<div class="card">
+  <h2>Kimlik bilgileri</h2>
+  <p class="muted small" style="margin-top:-6px">VM'lerin içine bağlanmak (servis, disk, CPU/RAM okumak) ve ağ cihazlarına (SSH, SNMP, FortiGate API) erişmek için kullanılır. Parolalar veritabanında şifreli saklanır ve bu ekranda bir daha gösterilmez.
+    Windows için <code>DOMAIN\kullanici</code> veya <code>kullanici@domain.local</code>, Linux için <code>kullanici</code> yazın.</p>
+  <table>
+    <thead><tr><th>Ad</th><th>Tür</th><th>Kullanıcı</th><th>Parola</th><th>Kullanan VM</th><th>Kullanan cihaz</th><th>Güncelleme</th><th></th></tr></thead>
+    <tbody>
+    {% for c in credlist %}
+      <tr>
+        <td>{{ c.name }}{% if c.notes %}<div class="muted small">{{ c.notes }}</div>{% endif %}</td>
+        <td>{{ CRED_KINDS[c.kind] }}</td>
+        <td>{% if c.username %}<code>{{ c.username }}</code>{% else %}<span class="muted">-</span>{% endif %}</td>
+        <td>{% if c.has_pw %}<span class="badge b-ok">kayıtlı</span>{% endif %}{% if c.has_key %} <span class="badge b-ok">SSH anahtarı</span>{% endif %}</td>
+        <td>{{ c.used }}</td>
+        <td>{{ c.used_dev }}</td>
+        <td>{{ (c.updated_at or c.created_at)|local }}</td>
+        <td><div class="btns" style="justify-content:flex-end">
+          <button type="button" class="btn sm" data-edit='{{ {"id": c.id, "name": c.name, "kind": c.kind, "username": c.username, "notes": c.notes or "", "has_key": c.has_key}|tojson }}'>Düzenle</button>
+          <form method="post" action="{{ url_for('cred_delete', cid=c.id) }}" data-confirm="'{{ c.name }}' silinsin mi?"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="btn sm d">Sil</button></form>
+        </div></td>
+      </tr>
+    {% else %}<tr><td colspan="8" class="muted">Henüz kimlik bilgisi yok.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  <h2 style="margin-top:18px" id="cf_title">Yeni kimlik bilgisi</h2>
+  <form method="post" id="cf" action="{{ url_for('cred_create') }}" autocomplete="off">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <div class="form-row">
+      <div><label>Ad (örn. "Domain admin")</label><input name="name" required></div>
+      <div><label>Tür</label><select name="kind" id="cf_kind">{% for k, l in CRED_KINDS.items() %}<option value="{{ k }}">{{ l }}</option>{% endfor %}</select></div>
+      <div id="cf_userw"><label>Kullanıcı adı</label><input name="username" placeholder="VOLANS\vmmon"></div>
+      <div id="cf_pww"><label id="cf_pwl">Parola</label><input name="password" type="password" autocomplete="new-password"></div>
+    </div>
+    <div class="form-row" id="cf_v3" style="display:none">
+      <div><label>Doğrulama</label><select name="auth_proto"><option value="">Yok</option><option>SHA</option><option>SHA-256</option><option>SHA-512</option><option>MD5</option></select></div>
+      <div><label>Doğrulama parolası</label><input name="auth_pass" type="password" autocomplete="new-password" placeholder="en az 8 karakter"></div>
+      <div><label>Şifreleme</label><select name="priv_proto"><option value="">Yok</option><option>AES</option><option>AES-256</option><option>DES</option></select></div>
+      <div><label>Şifreleme parolası</label><input name="priv_pass" type="password" autocomplete="new-password" placeholder="en az 8 karakter"></div>
+    </div>
+    <p class="muted small" id="cf_hint" style="margin-top:-4px"></p>
+    <div class="form-row" id="cf_keyrow" style="display:none">
+      <div style="grid-column:1/-1"><label>SSH özel anahtarı (isteğe bağlı; parola alanı anahtarın parolası olarak kullanılır)</label>
+        <textarea name="private_key" rows="4" style="width:100%;font-family:monospace;font-size:12px" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea>
+        <label class="check" id="cf_clear" style="display:none;margin-top:6px"><input type="checkbox" name="clear_key"> Kayıtlı SSH anahtarını sil</label></div>
+    </div>
+    <div class="form-row"><div style="grid-column:1/-1"><label>Not (isteğe bağlı)</label><input name="notes"></div></div>
+    <div class="btns"><button class="btn p" id="cf_btn">Ekle</button><button type="button" class="btn" id="cf_cancel" style="display:none">Vazgeç</button></div>
+  </form>
+  <p class="muted small">Öneri: yalnızca izleme için ayrı bir hesap açın. Windows'ta bu hesabın WinRM ile bağlanabilmesi için hedef sunucularda "Remote Management Users" grubunda ya da yerel Administrators grubunda olması gerekir; sorun yaşarsanız önce Administrators ile deneyin.</p>
+</div>
+</div>
+<div data-p="guac" style="display:none">
+<div class="card">
+  <h2>Guacamole (VM ekranına bağlanma)</h2>
+  <p class="muted small" style="margin-top:-4px">Sanal Makineler listesindeki ekran düğmesi VM'e Guacamole üzerinden bağlanır: Windows VM'lere RDP (3389), Linux VM'lere SSH (22).
+    Giriş için VM izleme ayarındaki kimlik bilgisi kullanılır; VM'e kimlik bilgisi atanmamışsa giriş ekranı gelir.
+    Volnetup bağlantıları Guacamole'de "Volnetup - VM adı" adıyla oluşturur ve tarayıcıya yalnızca bu bağlantıları görebilen kısıtlı volnetup-console kullanıcısının oturumunu verir.
+    Düğmeyi operatör ve yönetici rolleri görür.</p>
+  <form method="post" action="{{ url_for('settings_guac') }}" autocomplete="off">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <div class="form-row">
+      <div><label>Guacamole adresi (Volnetup sunucusunun eriştiği)</label><input name="guac_url" value="{{ info.guac.guac_url }}" placeholder="http://172.16.9.230:8092/guacamole"></div>
+      <div><label>Tarayıcı adresi (farklıysa, isteğe bağlı)</label><input name="guac_public_url" value="{{ info.guac.guac_public_url }}" placeholder="boşsa yukarıdaki adres; {host} = panelin açıldığı adres"></div>
+    </div>
+    <div class="form-row">
+      <div><label>Guacamole yönetici kullanıcısı</label><input name="guac_user" value="{{ info.guac.guac_user }}" placeholder="guacadmin" autocomplete="off"></div>
+      <div><label>Parola {% if info.guac.has_pass %}(kayıtlı; değiştirmek için yazın){% endif %}</label><input name="guac_pass" type="password" autocomplete="new-password"></div>
+    </div>
+    <div class="form-row">
+      <div><label>Ekran nerede açılsın?</label><select name="guac_mode">
+        <option value="tab" {{ 'selected' if info.guac.guac_mode != 'popup' }}>Yeni sekme</option>
+        <option value="popup" {{ 'selected' if info.guac.guac_mode == 'popup' }}>Popup pencere (1280x800)</option></select></div>
+      <div><label>Windows klavye düzeni (RDP)</label><select name="guac_kbd">{% for k, l in GUAC_KBD.items() %}<option value="{{ k }}" {{ 'selected' if (info.guac.guac_kbd or 'tr-tr-qwerty') == k }}>{{ l }}</option>{% endfor %}</select></div>
+    </div>
+    <div class="btns" style="margin-bottom:14px"><label class="check"><input type="checkbox" name="guac_verify" {{ 'checked' if info.guac.guac_verify == '1' }}> HTTPS sertifikasını doğrula</label></div>
+    <div class="btns"><button class="btn p" name="action" value="save">Kaydet</button>
+      <button class="btn" name="action" value="test">Bağlantıyı test et</button>
+      {% if info.guac.guac_url %}<button class="btn d" name="action" value="clear" data-confirm="Guacamole ayarları kaldırılsın mı? Ekran düğmesi gizlenir.">Kaldır</button>{% endif %}</div>
+  </form>
+  <p class="muted small" style="margin-bottom:0">Test, girilen bilgilerle (parola boşsa kayıtlı parola ile) yapılır. Guacamole veritabanı (MySQL) ile çalışmalıdır; yönetici kullanıcının bağlantı ve kullanıcı oluşturma yetkisi olmalı.</p>
+</div>
+</div>
+<div data-p="sunucu" style="display:none">
+<div class="alertbar" id="hs_off" style="display:none">Sunucu yardımcı servisi (vmmon-hostagent) yanıt vermiyor. Sunucuda kontrol edin: <code>sudo systemctl status vmmon-hostagent</code>. Servis kurulum betiğiyle kurulur.</div>
+<div class="card" id="hs_pend" style="display:none;border-color:#e0a020">
+  <h2>Onay bekleyen değişiklik</h2>
+  <p>Yeni ayarlar uygulandı. <b id="hs_left"></b> içinde onaylamazsan eski ayarlar otomatik geri yüklenecek.</p>
+  <ul class="small" id="hs_steps" style="margin:0 0 10px 18px;padding:0"></ul>
+  <div class="btns"><button class="btn p" id="hs_confirm">Onayla (kalıcı yap)</button><button class="btn d" id="hs_cancel">Şimdi geri al</button></div>
+</div>
+<div class="grid g2">
+  <div class="card">
+    <h2>Mevcut durum</h2>
+    <div class="kv" id="hs_kv"><div>Durum</div><div>Yükleniyor...</div></div>
+    <div style="overflow:auto;margin-top:12px">
+      <table><thead><tr><th>Ağ kartı</th><th>Durum</th><th>IP adresi</th><th>Yapılandırma</th><th>DNS</th></tr></thead><tbody id="hs_if"></tbody></table>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Ayarları değiştir</h2>
+    <div class="form-row"><div><label>Hostname</label><input id="h_name" placeholder="vmmon"></div></div>
+    <label class="check" style="margin-bottom:10px"><input type="checkbox" id="h_net"> Ağ ayarlarını da değiştir</label>
+    <div id="h_netbox" style="display:none">
+      <div class="form-row">
+        <div><label>Ağ kartı</label><select id="h_if"></select></div>
+        <div><label>IP ataması</label><select id="h_mode"><option value="static">Statik</option><option value="dhcp">DHCP</option></select></div>
+      </div>
+      <div class="form-row" id="h_static">
+        <div><label>IP adresi / maske</label><input id="h_addr" placeholder="10.35.40.100/24"></div>
+        <div><label>Gateway</label><input id="h_gw" placeholder="10.35.40.1"></div>
+      </div>
+      <div class="form-row">
+        <div><label>DNS sunucuları (virgülle, en fazla 3)</label><input id="h_dns" placeholder="172.16.9.254, 172.16.9.253"></div>
+        <div><label>Arama domaini (virgülle)</label><input id="h_search" placeholder="volansyazilim.local"></div>
+      </div>
+    </div>
+    <div class="form-row">
+      <div><label>Onay süresi (saniye)</label><input id="h_to" type="number" min="60" max="900" value="180"></div>
+    </div>
+    <label class="check"><input type="checkbox" id="h_cert" checked> Onaydan sonra panel sertifikasını yeni hostname/IP ile yenile</label>
+    <div class="btns" style="margin-top:14px"><button class="btn p" id="h_apply">Uygula</button></div>
+    <div id="h_res" style="margin-top:10px"></div>
+    <p class="muted small">Değişiklik uygulandıktan sonra belirtilen süre içinde paneli (IP değiştiyse yeni adresten) açıp <b>Onayla</b>'ya basmalısın; aksi halde eski ayarlar otomatik geri yüklenir. Bu sunucudaki diğer Docker uygulamaları da IP değişikliğinden etkilenir.</p>
+  </div>
+</div>
+</div>
+<div data-p="web" style="display:none">
+<div class="alertbar" id="ws_off" style="display:none">Sunucu yardımcı servisi (vmmon-hostagent) yanıt vermiyor; port değiştirme ve sunucu kaynak bilgileri kullanılamıyor. Sunucuda kontrol edin: <code>sudo systemctl status vmmon-hostagent</code></div>
+<div class="card" id="ws_pend" style="display:none;border-color:#e0a020">
+  <h2>Port değişikliği onay bekliyor</h2>
+  <p id="ws_pend_txt"></p>
+  <div class="btns" id="ws_pend_btns"><button class="btn p" id="ws_confirm">Onayla (kalıcı yap)</button><button class="btn d" id="ws_cancel">Şimdi geri al</button></div>
+</div>
+<div class="card" id="ws_move" style="display:none;border-color:var(--accent)">
+  <h2 id="ws_move_t">Panel yeni porta taşınıyor</h2>
+  <p id="ws_move_txt" style="margin-bottom:0"></p>
+</div>
+<div class="grid g2">
+  <div class="card">
+    <h2>Panel portu (HTTPS)</h2>
+    <div class="kv" style="margin-bottom:14px">
+      <div>Şu anki port</div><div><b id="ws_port" style="font-size:18px">-</b></div>
+      <div>Panel adresi</div><div id="ws_url">-</div>
+    </div>
+    <div class="form-row" style="align-items:end">
+      <div><label>Yeni port</label><input id="ws_new" type="number" min="1" max="65535" placeholder="örn. 443"></div>
+      <div><label>Onay süresi</label><select id="ws_to"><option value="180" selected>3 dakika</option><option value="300">5 dakika</option><option value="600">10 dakika</option></select></div>
+    </div>
+    <div class="btns" style="align-items:center">
+      <button class="btn sm" type="button" data-port="443">443</button><button class="btn sm" type="button" data-port="8443">8443</button><button class="btn sm" type="button" data-port="9443">9443</button>
+      <span class="spacer"></span>
+      <button class="btn p" id="ws_apply">Portu kontrol et ve değiştir</button>
+    </div>
+    <div id="ws_res" style="margin-top:10px"></div>
+    <p class="muted small" style="margin-bottom:0">Önce yeni portun sunucuda boş olup olmadığı kontrol edilir (başka bir uygulama ya da konteyner kullanıyorsa değişiklik yapılmaz). Ardından sadece panel konteyneri yeni portla yeniden başlatılır; toplayıcı, izleme ve veritabanı çalışmaya devam eder. Tarayıcı otomatik olarak yeni adrese yönlendirilir; orada <b>Onayla</b>'ya basmazsanız seçilen süre sonunda panel eski porta geri döner. Eski port değişiklikten sonra kapanır. Arada bir firewall varsa yeni porta izin vermeyi unutmayın.</p>
+  </div>
+  <div class="card">
+    <h2>Sunucu kaynakları</h2>
+    <div id="ws_disks"></div>
+    <div class="kv" id="ws_sys" style="margin-top:12px"></div>
+  </div>
+</div>
+<div class="grid g2">
+  <div class="card">
+    <h2>Veritabanı (MySQL)</h2>
+    <div class="kv" id="ws_dbkv"></div>
+    <div style="overflow:auto;margin-top:12px">
+      <table><thead><tr><th>En büyük tablolar</th><th class="r">Satır (yaklaşık)</th><th class="r">Boyut</th><th style="width:30%"></th></tr></thead><tbody id="ws_tables"></tbody></table>
+    </div>
+  </div>
+  <div class="card">
+    <h2>VMMON konteynerleri</h2>
+    <table><thead><tr><th>Konteyner</th><th>Durum</th></tr></thead><tbody id="ws_cont"><tr><td colspan="2" class="muted">Yükleniyor...</td></tr></tbody></table>
+  </div>
+</div>
+</div>
+<div data-p="sistem" style="display:none">
+<div class="card">
+  <h2>Sistem</h2>
+  <div class="kv">
+    <div>vCenter</div><div>{{ vcenter }}</div>
+    <div>Son izleme döngüsü</div><div>{{ info.monitor_last_loop|local if info.monitor_last_loop else '-' }}</div>
+    <div>Toplama aralığı</div><div>{{ info.interval }} saniye</div>
+    <div>Son toplama</div><div>{{ status.last_ok or '-' }} ({{ info.counts }})</div>
+    <div>Ham veri (20 sn) saklama</div><div>{{ info.raw_days }} gün</div>
+    <div>5 dakikalık özet saklama</div><div>{{ info.rollup_days }} gün</div>
+    <div>Veritabanı boyutu</div><div>{{ info.db_size|num(1) }} MB</div>
+  </div>
+  <p class="muted small">Veri saklama süreleri sunucudaki <code>/opt/vmmon/app.env</code> dosyasından yönetilir.</p>
+</div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  const btns = document.querySelectorAll('#stabs button');
+  const show = t => {
+    if (![...btns].some(b => b.dataset.t === t)) t = 'vcenter';
+    btns.forEach(b => b.classList.toggle('on', b.dataset.t === t));
+    document.querySelectorAll('[data-p]').forEach(p => p.style.display = p.dataset.p === t ? '' : 'none');
+    try { localStorage.setItem('settingsTab', t); } catch (e) {}
+    history.replaceState(null, '', '#' + t);
+  };
+  btns.forEach(b => b.onclick = () => show(b.dataset.t));
+  let t = location.hash.slice(1);
+  if (!t) { try { t = localStorage.getItem('settingsTab'); } catch (e) {} }
+  show(t || 'vcenter');
+})();
+
+const vf = document.getElementById('vf');
+document.querySelectorAll('[data-vedit]').forEach(b => b.onclick = () => {
+  const v = JSON.parse(b.dataset.vedit), E = vf.elements;
+  vf.action = `/settings/vcenters/${v.id}`; vf.dataset.id = v.id;
+  E['name'].value = v.name; E['host'].value = v.host; E['port'].value = v.port; E['username'].value = v.username;
+  E['password'].value = ''; E['enabled'].checked = !!v.enabled;
+  document.getElementById('vf_title').textContent = `Düzenle: ${v.name}`;
+  document.getElementById('vf_pwl').textContent = 'Parola (değiştirmek için yazın; boşsa aynen kalır)';
+  document.getElementById('vf_btn').textContent = 'Kaydet';
+  document.getElementById('vf_cancel').style.display = '';
+  vf.scrollIntoView({behavior: 'smooth'});
+});
+document.getElementById('vf_cancel').onclick = () => location.reload();
+document.getElementById('vf_test').onclick = async () => {
+  const E = vf.elements, b = document.getElementById('vf_test'), out = document.getElementById('vf_res');
+  b.disabled = true; b.textContent = 'Bağlanılıyor...'; out.innerHTML = '';
+  try {
+    const r = await api('/api/vcenters/test', {method: 'POST', body: {id: vf.dataset.id || null, host: E['host'].value,
+      port: E['port'].value, username: E['username'].value, password: E['password'].value}});
+    out.innerHTML = `<div class="flash ok" style="margin:0">Bağlantı başarılı: <b>${esc(r.product)}</b> · ${r.hosts} host, ${r.vms} VM</div>`;
+  } catch (e) { out.innerHTML = `<div class="flash error" style="margin:0">${esc(e.message)}</div>`; }
+  finally { b.disabled = false; b.textContent = 'Bağlantıyı test et'; }
+};
+
+const cf = document.getElementById('cf'), kind = document.getElementById('cf_kind');
+const CF_HINT = {
+  windows: 'VM içi izleme (WinRM / VMware Tools). Kullanıcı: DOMAIN\\kullanici ya da kullanici@domain.local',
+  linux: 'VM içi izleme (SSH). Ağ cihazlarında SSH girişi için de seçilebilir.',
+  device: 'Firewall, switch, router, NAS gibi cihazlara SSH ya da web arayüzü (Synology/QNAP) girişi. Cihaz sihirbazında seçilir.',
+  snmp2: 'SNMP v2c community. Aynı community kullanan tüm cihazlarda sihirbazdan seçilebilir.',
+  snmp3: 'SNMP v3 kullanıcı ve parolaları.',
+  apitoken: 'FortiGate REST API anahtarı (System → Administrators → REST API Admin). WAN ve SD-WAN durumunu okumak için kullanılır.'};
+const syncKind = () => {
+  const k = kind.value;
+  document.getElementById('cf_keyrow').style.display = k === 'linux' ? '' : 'none';
+  document.getElementById('cf_v3').style.display = k === 'snmp3' ? '' : 'none';
+  document.getElementById('cf_userw').style.display = ['snmp2', 'apitoken'].includes(k) ? 'none' : '';
+  document.getElementById('cf_pww').style.display = k === 'snmp3' ? 'none' : '';
+  const editing = !!cf.dataset.editing;
+  document.getElementById('cf_pwl').textContent = ({snmp2: 'Community', apitoken: 'API anahtarı'}[k] || 'Parola') +
+    (editing ? ' (değiştirmek için yazın; boş bırakılırsa aynen kalır)' : '');
+  document.getElementById('cf_hint').textContent = CF_HINT[k] || '';
+};
+kind.onchange = syncKind; syncKind();
+document.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => {
+  const c = JSON.parse(b.dataset.edit);
+  cf.action = `/settings/credentials/${c.id}`;
+  const E = cf.elements; E['name'].value = c.name; kind.value = c.kind; E['username'].value = c.username; E['notes'].value = c.notes; E['password'].value = '';
+  document.getElementById('cf_title').textContent = `Düzenle: ${c.name}`;
+  cf.dataset.editing = '1';
+  document.getElementById('cf_btn').textContent = 'Kaydet';
+  document.getElementById('cf_cancel').style.display = '';
+  document.getElementById('cf_clear').style.display = c.has_key ? '' : 'none';
+  syncKind(); cf.scrollIntoView({behavior: 'smooth'});
+});
+document.getElementById('cf_cancel').onclick = () => location.reload();
+
+const HS = {data: null, loaded: false};
+const $h = id => document.getElementById(id);
+function cidrOf(i) { return (i.addresses || [])[0] || ''; }
+async function hsLoad(fill) {
+  let r;
+  try { r = await api('/api/host/status'); } catch (e) { return; }
+  const s = r.status; HS.data = s;
+  $h('hs_off').style.display = s.online ? 'none' : '';
+  if (!s.online && !s.hostname) { $h('hs_kv').innerHTML = '<div>Durum</div><div class="hot-c">Yardımcı servis çalışmıyor</div>'; return; }
+  $h('hs_kv').innerHTML = `<div>Hostname</div><div><b>${esc(s.hostname)}</b> <span class="muted small">${esc(s.fqdn || '')}</span></div>
+    <div>Varsayılan gateway</div><div>${esc(s.gateway || '-')}</div>
+    <div>Netplan dosyaları</div><div class="small">${esc((s.netplan_files || []).join(', ') || '-')}</div>
+    <div>Yardımcı servis</div><div>${s.online ? '<span class="badge b-ok">çalışıyor</span>' : '<span class="badge b-crit">yanıt yok</span>'} <span class="muted small">v${esc(s.agent || '')}</span></div>`;
+  $h('hs_if').innerHTML = (s.interfaces || []).map(i => {
+    const c = i.configured;
+    const cfg = c ? (c.dhcp4 ? 'DHCP' : `Statik ${esc((c.addresses || []).join(', '))}${c.gateway ? ' · gw ' + esc(c.gateway) : ''}`) : '<span class="muted">netplan dışı</span>';
+    return `<tr><td><b>${esc(i.name)}</b><div class="muted small">${esc(i.mac || '')}</div></td>
+      <td>${i.state === 'UP' ? '<span class="badge b-ok">UP</span>' : `<span class="badge b-off">${esc(i.state || '')}</span>`}</td>
+      <td>${esc((i.addresses || []).join(', ') || '-')}</td><td class="small">${cfg}</td>
+      <td class="small">${esc((i.dns_live || []).join(', '))}${(i.search_live || []).length ? '<div class="muted">' + esc(i.search_live.join(', ')) + '</div>' : ''}</td></tr>`;
+  }).join('') || '<tr><td colspan="5" class="muted">Ağ kartı bulunamadı</td></tr>';
+  if (fill || !HS.loaded) {
+    HS.loaded = true;
+    $h('h_name').value = s.hostname || '';
+    $h('h_if').innerHTML = (s.interfaces || []).map(i => `<option value="${esc(i.name)}">${esc(i.name)} (${esc(cidrOf(i) || 'IP yok')})${i.configured ? '' : ' - netplan dışı'}</option>`).join('');
+    hsFillIf();
+  }
+  const p = s.pending;
+  $h('hs_pend').style.display = p ? '' : 'none';
+  if (p) {
+    HS.deadline = p.deadline * 1000;
+    $h('hs_steps').innerHTML = (p.steps || []).map(x => `<li>${esc(x)}</li>`).join('');
+  }
+}
+function hsFillIf() {
+  const i = (HS.data.interfaces || []).find(x => x.name === $h('h_if').value);
+  if (!i) return;
+  const c = i.configured || {};
+  $h('h_mode').value = c.dhcp4 ? 'dhcp' : 'static';
+  $h('h_addr').value = (c.addresses || [])[0] || cidrOf(i);
+  $h('h_gw').value = c.gateway || HS.data.gateway || '';
+  $h('h_dns').value = (c.dns && c.dns.length ? c.dns : (i.dns_live || [])).join(', ');
+  $h('h_search').value = (c.search && c.search.length ? c.search : (i.search_live || [])).join(', ');
+  $h('h_static').style.display = $h('h_mode').value === 'static' ? '' : 'none';
+}
+$h('h_if').onchange = hsFillIf;
+$h('h_mode').onchange = () => $h('h_static').style.display = $h('h_mode').value === 'static' ? '' : 'none';
+$h('h_net').onchange = () => $h('h_netbox').style.display = $h('h_net').checked ? '' : 'none';
+setInterval(() => {
+  if (!HS.deadline || $h('hs_pend').style.display === 'none') return;
+  const left = Math.max(0, Math.round((HS.deadline - Date.now()) / 1000));
+  $h('hs_left').textContent = left + ' saniye';
+}, 1000);
+const split = v => v.split(/[,;\s]+/).map(x => x.trim()).filter(Boolean);
+$h('h_apply').onclick = async () => {
+  const net = $h('h_net').checked, s = HS.data || {};
+  const cfg = {hostname: $h('h_name').value.trim() !== s.hostname ? $h('h_name').value.trim() : '',
+    regen_cert: $h('h_cert').checked, timeout: $h('h_to').value};
+  if (net) Object.assign(cfg, {iface: $h('h_if').value, mode: $h('h_mode').value, address: $h('h_addr').value.trim(),
+    gateway: $h('h_gw').value.trim(), dns: split($h('h_dns').value), search: split($h('h_search').value)});
+  if (!cfg.hostname && !net) { toast('Değişiklik yok', true); return; }
+  if (net && !cfg.iface) { toast('Ağ kartı seçin', true); return; }
+  if (net && cfg.mode === 'static' && !/^\d+\.\d+\.\d+\.\d+\/\d+$/.test(cfg.address)) { toast('IP adresini maskeyle girin (örn. 10.35.40.100/24)', true); return; }
+  const port = location.port ? ':' + location.port : '';
+  const newIp = net && cfg.mode === 'static' ? cfg.address.split('/')[0] : null;
+  const ipChanges = newIp && newIp !== location.hostname;
+  const newUrl = ipChanges ? `https://${newIp}${port}/settings#sunucu` : null;
+  let msg = 'Sunucu ayarları değiştirilecek:\n' + (cfg.hostname ? `- Hostname: ${cfg.hostname}\n` : '') +
+    (net ? `- ${cfg.iface}: ${cfg.mode === 'dhcp' ? 'DHCP' : cfg.address + ' gw ' + (cfg.gateway || '-')}\n- DNS: ${cfg.dns.join(', ') || '-'}\n` : '') +
+    `\n${cfg.timeout} saniye içinde onaylanmazsa eski ayarlar geri yüklenir.` +
+    (ipChanges ? `\n\nIP değişiyor: bağlantı kopacak. Hemen yeni adrese gidip onaylayın:\n${newUrl}` : '') +
+    (net && cfg.mode === 'dhcp' ? '\n\nDHCP seçildi: yeni IP\'yi DHCP sunucusu belirleyecek; yeni adresi bilmiyorsanız onay veremeyebilirsiniz.' : '');
+  if (!confirm(msg)) return;
+  const b = $h('h_apply'); b.disabled = true; b.textContent = 'Uygulanıyor...'; $h('h_res').innerHTML = '';
+  try {
+    await api('/api/host/apply', {method: 'POST', body: cfg});
+    $h('h_res').innerHTML = '<div class="flash ok" style="margin:0">Uygulandı. Her şey yolundaysa yukarıdaki <b>Onayla</b> düğmesine basın.</div>';
+    hsLoad(false);
+  } catch (e) {
+    if (ipChanges && /fetch|network|Failed/i.test(e.message)) {
+      $h('h_res').innerHTML = `<div class="flash ok" style="margin:0">IP değiştiği için bağlantı koptu (beklenen durum). Şimdi yeni adrese gidin ve onaylayın: <a href="${newUrl}"><b>${esc(newUrl)}</b></a></div>`;
+    } else {
+      $h('h_res').innerHTML = `<div class="flash error" style="margin:0">${esc(e.message)}</div>`;
+    }
+  } finally { b.disabled = false; b.textContent = 'Uygula'; }
+};
+$h('hs_confirm').onclick = async () => {
+  try { const r = await api('/api/host/confirm', {method: 'POST'}); toast(r.message || 'Onaylandı'); setTimeout(() => location.reload(), 2500); }
+  catch (e) { toast(e.message, true); }
+};
+$h('hs_cancel').onclick = async () => {
+  if (!confirm('Değişiklik geri alınsın ve eski ayarlar yüklensin mi?')) return;
+  try { const r = await api('/api/host/cancel', {method: 'POST'}); toast(r.message || 'Geri alındı'); hsLoad(true); }
+  catch (e) { toast(e.message, true); }
+};
+hsLoad(true);
+setInterval(() => { if (!document.hidden && document.querySelector('[data-p="sunucu"]').style.display !== 'none') hsLoad(false); }, 5000);
+
+const $w = id => document.getElementById(id);
+const WS = {data: null, moving: false};
+const gb = b => b == null ? '-' : (b >= 1024 ** 4 ? fmt(b / 1024 ** 4, 2) + ' TB' : b >= 1024 ** 3 ? fmt(b / 1024 ** 3, 1) + ' GB' : fmt(b / 1024 ** 2, 1) + ' MB');
+const bar = (pct, w = 85, c = 95) => `<div class="bar" style="height:8px;background:var(--track);border-radius:4px;overflow:hidden"><i style="display:block;height:100%;width:${Math.min(100, pct)}%;background:${pct >= c ? 'var(--crit)' : pct >= w ? 'var(--warn)' : 'var(--ok)'}"></i></div>`;
+const upt = s => { if (!s) return '-'; const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600); return d ? `${d} gün ${h} saat` : `${h} saat ${Math.floor(s % 3600 / 60)} dk`; };
+const origin = p => `${location.protocol}//${location.hostname}${+p === 443 ? '' : ':' + p}`;
+async function wsLoad() {
+  let r;
+  try { r = await api('/api/webserver'); } catch (e) { $w('ws_res').innerHTML = `<div class="flash error" style="margin:0">Bilgiler alınamadı: ${esc(e.message)}</div>`; return; }
+  WS.data = r;
+  $w('ws_off').style.display = r.agent_online ? 'none' : '';
+  const port = r.web.port || r.current_port;
+  $w('ws_port').textContent = port;
+  $w('ws_url').innerHTML = `<a href="${esc(origin(port))}">${esc(origin(port))}</a>`;
+  $w('ws_apply').disabled = !r.agent_online;
+  const p = r.web.pending;
+  if (p && !WS.moving) {
+    $w('ws_pend').style.display = '';
+    const here = String(location.port || 443) === String(p.new);
+    WS.deadline = p.deadline * 1000;
+    if (p.state !== 'pending') {
+      $w('ws_pend_txt').innerHTML = `Panel ${p.old} → ${p.new} portuna taşınıyor...`;
+      $w('ws_pend_btns').style.display = 'none';
+    } else if (here) {
+      $w('ws_pend_txt').innerHTML = `Panel artık <b>${p.new}</b> portunda çalışıyor. Her şey yolundaysa onaylayın; <b id="ws_left"></b> içinde onaylanmazsa panel <b>${p.old}</b> portuna geri döner.`;
+      $w('ws_pend_btns').style.display = '';
+    } else {
+      $w('ws_pend_txt').innerHTML = `Panel <b>${p.new}</b> portuna taşındı. Onaylamak için yeni adrese gidin: <a href="${esc(origin(p.new))}/settings#web"><b>${esc(origin(p.new))}</b></a> (<span id="ws_left"></span> kaldı)`;
+      $w('ws_pend_btns').style.display = 'none';
+    }
+  } else if (!WS.moving) $w('ws_pend').style.display = 'none';
+  const sy = r.sys || {};
+  const disks = sy.disks && sy.disks.length ? sy.disks : (r.container_disk ? [Object.assign({label: 'Disk (konteynerden)', mount: '/'}, r.container_disk)] : []);
+  $w('ws_disks').innerHTML = disks.map(d => `<div style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:3px">
+      <span><b>${esc(d.label)}</b> <span class="muted">${esc(d.mount)}</span></span><span><b>%${fmt(d.pct, 1)}</b> <span class="muted">· ${gb(d.used)} / ${gb(d.total)} · boş ${gb(d.free)}</span></span></div>${bar(d.pct)}</div>`).join('') || '<p class="muted">Disk bilgisi alınamadı.</p>';
+  const memPct = sy.mem_total ? (1 - sy.mem_avail / sy.mem_total) * 100 : null;
+  $w('ws_sys').innerHTML = `
+    <div>RAM</div><div>${memPct == null ? '-' : `%${fmt(memPct, 1)} · ${gb(sy.mem_total - sy.mem_avail)} / ${gb(sy.mem_total)}`}</div>
+    <div>Swap</div><div>${sy.swap_total ? `${gb(sy.swap_total - sy.swap_free)} / ${gb(sy.swap_total)}` : 'yok'}</div>
+    <div>Yük (1/5/15 dk)</div><div>${sy.load ? sy.load.map(x => fmt(x, 2)).join(' / ') : '-'} ${sy.cpus ? `<span class="muted">(${sy.cpus} CPU)</span>` : ''}</div>
+    <div>Çalışma süresi</div><div>${upt(sy.uptime_s)}</div>
+    <div>İşletim sistemi</div><div>${esc(sy.os || '-')} <span class="muted">${esc(sy.kernel || '')}</span></div>
+    <div>Docker</div><div>${esc(sy.docker || '-')}</div>`;
+  const db = r.db, max = Math.max(1, ...db.tables.map(t => t.size));
+  $w('ws_dbkv').innerHTML = `<div>Toplam boyut</div><div><b>${gb(db.total)}</b> <span class="muted">(${db.n_tables} tablo)</span></div>
+    <div>MySQL sürümü</div><div>${esc(db.version)}</div><div>En eski performans verisi</div><div>${esc(db.oldest || '-')}</div>`;
+  $w('ws_tables').innerHTML = db.tables.map(t => `<tr><td>${esc(t.name)}</td><td class="r">${fmt(t.rows || 0, 0)}</td><td class="r">${gb(t.size)}</td>
+    <td>${bar(t.size / max * 100, 101, 101)}</td></tr>`).join('');
+  $w('ws_cont').innerHTML = (sy.containers || []).map(c => `<tr><td><b>${esc(c.name)}</b></td><td><span class="badge ${/^Up/.test(c.status) ? (/unhealthy/.test(c.status) ? 'b-warn' : 'b-ok') : 'b-crit'}">${esc(c.status)}</span></td></tr>`).join('')
+    || '<tr><td colspan="2" class="muted">Bilgi alınamadı (sunucu yardımcı servisi gerekli).</td></tr>';
+}
+setInterval(() => {
+  const el = $w('ws_left'); if (!el || !WS.deadline) return;
+  const left = Math.max(0, Math.round((WS.deadline - Date.now()) / 1000));
+  el.textContent = left >= 60 ? `${Math.floor(left / 60)} dk ${left % 60} sn` : `${left} sn`;
+}, 1000);
+document.querySelectorAll('[data-port]').forEach(b => b.onclick = () => { $w('ws_new').value = b.dataset.port; });
+async function waitFor(target, title, text) {
+  WS.moving = true;
+  $w('ws_pend').style.display = 'none';
+  $w('ws_move').style.display = '';
+  $w('ws_move_t').textContent = title;
+  const started = Date.now();
+  const url = origin(target);
+  const tick = async () => {
+    const sec = Math.round((Date.now() - started) / 1000);
+    $w('ws_move_txt').innerHTML = `${text} (${sec} sn) — hazır olunca otomatik olarak <a href="${esc(url)}/settings#web">${esc(url)}</a> adresine yönlendirileceksiniz.`;
+    let ok = false;
+    try { await fetch(url + '/healthz?' + Date.now(), {mode: 'no-cors', cache: 'no-store'}); ok = true; } catch (e) {}
+    if (ok && sec >= 4) { location.href = url + '/settings#web'; return; }
+    if (sec > 45) { location.href = url + '/settings#web'; return; }
+    setTimeout(tick, 2000);
+  };
+  setTimeout(tick, 3000);
+}
+$w('ws_apply').onclick = async () => {
+  const np = parseInt($w('ws_new').value, 10), cur = WS.data ? (WS.data.web.port || WS.data.current_port) : '?';
+  if (!np || np < 1 || np > 65535) return toast('1-65535 arasında bir port girin', true);
+  if (String(np) === String(cur)) return toast(`Panel zaten ${np} portunda`, true);
+  const to = $w('ws_to').value;
+  if (!confirm(`Panel portu ${cur} → ${np} olarak değiştirilecek.\n\n- Panel konteyneri yeniden başlatılır (10-30 sn).\n- Tarayıcınız ${origin(np)} adresine yönlendirilir.\n- ${to / 60} dakika içinde orada "Onayla"ya basmazsanız panel ${cur} portuna geri döner.\n- Onaydan sonra ${cur} portu kapanır.\n\nDevam edilsin mi?`)) return;
+  const b = $w('ws_apply'); b.disabled = true; b.textContent = 'Kontrol ediliyor...'; $w('ws_res').innerHTML = '';
+  try {
+    const r = await api('/api/webserver/port', {method: 'POST', body: {port: np, timeout: to}});
+    waitFor(r.new, `Panel ${r.new} portuna taşınıyor`, `Port ${r.new} boş, panel konteyneri yeni portla yeniden başlatılıyor`);
+  } catch (e) {
+    $w('ws_res').innerHTML = `<div class="flash error" style="margin:0">${esc(e.message)}</div>`;
+    b.disabled = false; b.textContent = 'Portu kontrol et ve değiştir';
+  }
+};
+$w('ws_confirm').onclick = async () => {
+  try { const r = await api('/api/webserver/port/confirm', {method: 'POST'}); toast(r.message || 'Onaylandı'); wsLoad(); }
+  catch (e) { toast(e.message, true); }
+};
+$w('ws_cancel').onclick = async () => {
+  if (!confirm('Port değişikliği geri alınsın mı? Panel eski porta döner.')) return;
+  try {
+    const r = await api('/api/webserver/port/cancel', {method: 'POST'});
+    waitFor(r.old, `Panel ${r.old} portuna geri dönüyor`, 'Panel konteyneri eski portla yeniden başlatılıyor');
+  } catch (e) { toast(e.message, true); }
+};
+wsLoad();
+setInterval(() => { if (!document.hidden && !WS.moving && document.querySelector('[data-p="web"]').style.display !== 'none') wsLoad(); }, 5000);
+</script>
+{% endblock %}

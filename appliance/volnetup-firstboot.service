@@ -1,0 +1,15 @@
+[Unit]
+Description=Volnetup appliance first boot (unique secrets, DHCP network, empty database)
+After=docker.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+ConditionPathExists=!/opt/vmmon/.firstboot-done
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/vmmon/appliance/volnetup-firstboot.sh
+TimeoutStartSec=1200
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

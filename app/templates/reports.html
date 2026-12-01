@@ -1,0 +1,160 @@
+{% extends "base.html" %}
+{% block title %}Raporlar{% endblock %}
+{% block content %}
+<style>
+  .rep th.grp{text-align:center;border-bottom:1px solid var(--line);background:var(--head)}
+  .rep td,.rep th{padding:6px 7px}
+  .rep td.sp{padding:3px 6px}
+  .rep tr.click{cursor:pointer}
+  .rep .fl{display:inline-block;margin:1px 3px 1px 0}
+  .kpis .stat{cursor:pointer;transition:border-color .15s}
+  .kpis .stat.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+  .spk{display:block}
+  .legend-dot{display:inline-block;width:10px;height:3px;border-radius:2px;vertical-align:middle;margin:0 4px 0 10px}
+</style>
+
+<div class="topline">
+  <h1>VM Performans Raporu</h1>
+  <div class="seg" id="period">
+    {% for k, p in periods.items() %}<button data-p="{{ k }}">{{ p[0].split(' ')[0] }}</button>{% endfor %}
+  </div>
+  <span class="spacer"></span>
+  <a class="btn" id="csv" href="#">Excel (CSV) indir</a>
+  <a class="btn p" id="pdf" href="#">PDF rapor indir</a>
+</div>
+<p class="muted small" id="meta" style="margin:-6px 0 14px">Yükleniyor...</p>
+
+<div class="grid g4 kpis" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr));margin-bottom:16px">
+  <div class="stat" data-f=""><div class="l">VM (verisi olan)</div><div class="v" id="k_vms">-</div><div class="s">tümünü göster</div></div>
+  <div class="stat" data-f="" style="cursor:default"><div class="l">Ortalama CPU</div><div class="v" id="k_cpu">-</div><div class="s">VM'lerin ortalaması</div></div>
+  <div class="stat" data-f="cpu"><div class="l">CPU baskısı</div><div class="v" id="k_fcpu" style="color:var(--crit)">-</div><div class="s">Ready veya CPU %95 yüksek</div></div>
+  <div class="stat" data-f="mem"><div class="l">RAM baskısı</div><div class="v" id="k_fmem" style="color:var(--crit)">-</div><div class="s">RAM %95 / balloon / swap</div></div>
+  <div class="stat" data-f="disk"><div class="l">Disk yavaş</div><div class="v" id="k_fdisk" style="color:var(--warn)">-</div><div class="s">ort. gecikme yüksek</div></div>
+  <div class="stat" data-f="idle"><div class="l">Düşük CPU kullanımı</div><div class="v" id="k_fidle" style="color:var(--accent)">-</div><div class="s">haftalık/aylık, vCPU azaltılabilir</div></div>
+</div>
+
+<div class="topline" style="margin-bottom:10px">
+  <input id="q" placeholder="VM veya host ara..." style="width:240px">
+  <label class="check"><input type="checkbox" id="empty"> Verisi olmayan (kapalı) VM'leri de göster</label>
+  <span class="spacer"></span>
+  <span class="small muted">Trend:<span class="legend-dot" style="background:#2f6fdf"></span>CPU %<span class="legend-dot" style="background:#e8590c"></span>RAM %</span>
+</div>
+
+<div class="card" style="padding:0">
+  <div class="tablewrap" style="max-height:calc(100vh - 330px)">
+  <table class="rep" id="t">
+    <thead>
+      <tr><th rowspan="2" class="sort" data-k="name">VM</th><th rowspan="2" class="sort" data-k="host">Host</th>
+        <th rowspan="2" class="sort r" data-k="num_cpu">vCPU</th><th rowspan="2" class="sort r" data-k="mem_gb">RAM</th>
+        <th colspan="3" class="grp">CPU %</th><th colspan="2" class="grp">Ready %</th><th colspan="3" class="grp">RAM %</th>
+        <th colspan="2" class="grp">Disk gecikmesi ms</th><th rowspan="2" class="sort r" data-k="iops_avg">IOPS<br>ort.</th>
+        <th rowspan="2" class="sort r" data-k="net_avg">Ağ KB/s<br>ort.</th><th rowspan="2">Trend</th><th rowspan="2">Değerlendirme</th></tr>
+      <tr><th class="sort r" data-k="cpu_avg">ort.</th><th class="sort r" data-k="cpu_p95">%95</th><th class="sort r" data-k="cpu_max">maks</th>
+        <th class="sort r" data-k="ready_avg">ort.</th><th class="sort r" data-k="ready_max">maks</th>
+        <th class="sort r" data-k="mem_avg">ort.</th><th class="sort r" data-k="mem_p95">%95</th><th class="sort r" data-k="mem_max">maks</th>
+        <th class="sort r" data-k="lat_avg">ort.</th><th class="sort r" data-k="lat_max">maks</th></tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+  </div>
+</div>
+<p class="muted small" id="note"></p>
+{% endblock %}
+{% block scripts %}
+<script>
+const $ = id => document.getElementById(id);
+let REP = null, sortK = 'cpu_p95', desc = true, flagF = '';
+let period = 'day';
+try { period = localStorage.getItem('repPeriod') || 'day'; } catch (e) {}
+
+function spark(c, m) {
+  const w = 120, h = 26, n = Math.max(c.length, m.length);
+  if (n < 2) return '<span class="muted small">-</span>';
+  const path = vals => {
+    let d = '', pen = false;
+    vals.forEach((v, i) => {
+      if (v === null || v === undefined) { pen = false; return; }
+      const x = (i / (n - 1) * w).toFixed(1), y = (h - 1 - Math.min(100, Math.max(0, v)) / 100 * (h - 2)).toFixed(1);
+      d += (pen ? 'L' : 'M') + x + ' ' + y + ' '; pen = true;
+    });
+    return d;
+  };
+  return `<svg class="spk" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><rect width="${w}" height="${h}" style="fill:var(--soft)"/>
+    <path d="${path(m)}" fill="none" stroke="#e8590c" stroke-width="1.2"/><path d="${path(c)}" fill="none" stroke="#2f6fdf" stroke-width="1.4"/></svg>`;
+}
+function cell(v, d, w, c) {
+  const cls = (w !== undefined && v !== null && v !== undefined) ? (v >= c ? 'hot-c' : (v >= w ? 'hot-w' : '')) : '';
+  return `<td class="r ${cls}">${fmt(v, d)}</td>`;
+}
+const FL = {cpu: 'b-crit', mem: 'b-crit', disk: 'b-warn', idle: ''};
+
+function params() {
+  return `period=${period}&sort=${sortK}&dir=${desc ? 'desc' : 'asc'}${$('empty').checked ? '&empty=1' : ''}`;
+}
+function render() {
+  if (!REP) return;
+  const q = $('q').value.trim().toLocaleLowerCase('tr');
+  let rows = REP.vms.filter(r => (!q || (r.name + ' ' + r.host).toLocaleLowerCase('tr').includes(q))
+    && (!flagF || r.flags.some(f => f[0] === flagF)));
+  rows.sort((a, b) => {
+    const x = a[sortK], y = b[sortK];
+    if (x === null || x === undefined) return 1;
+    if (y === null || y === undefined) return -1;
+    const r = typeof x === 'number' ? x - y : String(x).localeCompare(String(y), 'tr');
+    return desc ? -r : r;
+  });
+  $('t').tBodies[0].innerHTML = rows.length ? rows.map(r => `<tr class="click" data-m="${esc(r.moid)}">
+    <td><a href="/vm/${encodeURIComponent(r.moid)}">${esc(r.name)}</a>${r.power !== 'Açık' ? ` <span class="badge b-off">${esc(r.power)}</span>` : ''}</td>
+    <td>${esc(r.host)}</td><td class="r">${r.num_cpu ?? '-'}</td><td class="r">${fmt(r.mem_gb, 1)} GB</td>
+    ${cell(r.cpu_avg, 1, 70, 85)}${cell(r.cpu_p95, 1, 75, 85)}${cell(r.cpu_max, 1)}
+    ${cell(r.ready_avg, 2, 2, 5)}${cell(r.ready_max, 2, 5, 10)}
+    ${cell(r.mem_avg, 1, 80, 90)}${cell(r.mem_p95, 1, 80, 90)}${cell(r.mem_max, 1)}
+    ${cell(r.lat_avg, 1, 10, 20)}${cell(r.lat_max, 1, 20, 50)}
+    ${cell(r.iops_avg, 0)}${cell(r.net_avg, 0)}
+    <td class="sp">${spark(r.spark_cpu, r.spark_mem)}</td>
+    <td class="wrap">${r.flags.map(f => `<span class="badge fl ${FL[f[0]]}">${esc(f[1])}</span>`).join('') || '<span class="muted">-</span>'}</td>
+  </tr>`).join('') : '<tr><td colspan="18" class="muted">Bu dönem için veri yok.</td></tr>';
+  document.querySelectorAll('#t th.sort').forEach(th => th.style.color = th.dataset.k === sortK ? 'var(--accent)' : '');
+  $('csv').href = '/reports/export.csv?' + params();
+  $('pdf').href = '/reports/export.pdf?' + params();
+}
+async function load() {
+  document.querySelectorAll('#period button').forEach(b => b.classList.toggle('on', b.dataset.p === period));
+  $('meta').textContent = 'Yükleniyor...';
+  try { REP = await api('/api/report?' + params()); }
+  catch (e) { toast('Rapor alınamadı: ' + e.message, true); return; }
+  const s = REP.summary;
+  $('k_vms').textContent = s.vms; $('k_cpu').textContent = s.cpu_avg === null ? '-' : fmt(s.cpu_avg) + '%';
+  $('k_fcpu').textContent = s.cpu; $('k_fmem').textContent = s.mem; $('k_fdisk').textContent = s.disk;
+  $('k_fidle').textContent = REP.period === 'week' || REP.period === 'month' ? s.idle : '-';
+  $('meta').textContent = `${REP.label} · ${REP.start} – ${REP.end} · Veri çözünürlüğü: ${REP.resolution} · Trend: ${Math.round(REP.bucket_s / 60) || 1} dk aralıklarla`;
+  const th = REP.thresholds;
+  $('note').textContent = `Değerlendirme eşikleri: CPU baskısı = Ready ort. ≥ %${th.ready} veya CPU %95 ≥ %${th.cpu_p95}; RAM baskısı = RAM %95 ≥ %${th.mem_p95} veya balloon/swap > 0; Disk yavaş = ort. gecikme ≥ ${th.lat} ms; Düşük CPU kullanımı = haftalık/aylık CPU %95 < %${th.idle_cpu_p95} ve 1'den fazla vCPU. %95 değeri: dönemdeki örneklerin %95'i bu değerin altındadır (anlık sıçramaları eler).`
+    + (REP.period === 'week' || REP.period === 'month' ? ' Haftalık/aylık görünümde maks değerleri 5 dakikalık ortalamaların maksimumudur.' : '');
+  render();
+}
+document.querySelectorAll('#period button').forEach(b => b.onclick = () => {
+  period = b.dataset.p; try { localStorage.setItem('repPeriod', period); } catch (e) {}
+  load();
+});
+document.querySelectorAll('#t th.sort').forEach(th => th.onclick = () => {
+  const k = th.dataset.k;
+  if (sortK === k) desc = !desc; else { sortK = k; desc = !['name', 'host'].includes(k); }
+  render();
+});
+document.querySelectorAll('.kpis .stat[data-f]').forEach(el => el.onclick = () => {
+  if (el.style.cursor === 'default') return;
+  flagF = el.dataset.f;
+  document.querySelectorAll('.kpis .stat').forEach(x => x.classList.toggle('on', x === el && !!flagF));
+  render();
+});
+$('q').addEventListener('input', render);
+$('empty').addEventListener('change', load);
+$('t').addEventListener('click', e => {
+  const tr = e.target.closest('tr.click');
+  if (tr && !e.target.closest('a')) location.href = '/vm/' + encodeURIComponent(tr.dataset.m);
+});
+load();
+setInterval(() => { if (!document.hidden && period === 'now') load(); }, 60000);
+</script>
+{% endblock %}

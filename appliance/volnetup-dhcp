@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[ "$(id -u)" -eq 0 ] || exec sudo "$0" "$@"
+NIC=$(ls /sys/class/net | grep -Ev '^(lo|docker.*|veth.*|br-.*|virbr.*|tun.*|tap.*|wg.*)$' | head -n1)
+[ -n "$NIC" ] || { echo "Ağ kartı bulunamadı"; exit 1; }
+BK=/opt/vmmon/hostctl-backup/manual-$(date +%Y%m%d-%H%M%S)
+mkdir -p "$BK" && cp -a /etc/netplan/. "$BK/" 2>/dev/null || true
+rm -f /etc/netplan/*.yaml
+printf 'network:\n  version: 2\n  ethernets:\n    %s:\n      dhcp4: true\n' "$NIC" > /etc/netplan/01-volnetup.yaml
+chmod 600 /etc/netplan/01-volnetup.yaml
+netplan apply
+sleep 5
+echo "$NIC DHCP'ye alındı. Yeni adres: $(ip -4 -o addr show "$NIC" | awk '{print $4}')"

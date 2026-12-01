@@ -1,0 +1,182 @@
+{% extends "base.html" %}
+{% block title %}Alarmlar{% endblock %}
+{% macro ent(a) -%}
+{%- if a.entity_type=='vm' %}<a href="{{ url_for('vm_page', moid=a.moid) }}">{{ a.entity_name }}</a>
+{%- elif a.entity_type=='host' %}<a href="{{ url_for('host_page', moid=a.moid) }}">{{ a.entity_name }}</a>
+{%- elif a.entity_type=='device' and a.moid.startswith('dev:') %}<a href="{{ url_for('device_page', did=a.moid[4:]|int) }}">{{ a.entity_name }}</a>
+{%- else %}{{ a.entity_name }}{% endif %} <span class="muted small">{{ ENTITY_LABELS[a.entity_type] }}</span>
+{%- endmacro %}
+{% macro scope_btn(r) -%}
+<button type="button" class="btn sm" data-scope="{{ r.id }}" title="Bu kuralın hangi nesnelere uygulanacağını ve nesneye özel eşikleri ayarla">
+  {%- if r.scope == 'selected' %}Seçili: {{ r.n_targets }}{% else %}Tümü{% if r.n_off %} − {{ r.n_off }}{% endif %}{% endif %}
+  {%- if r.n_thr %} · {{ r.n_thr }} özel eşik{% endif %}</button>
+{%- endmacro %}
+{% block content %}
+{% set admin = current_user.can('admin') %}
+<div class="topline"><h1>Alarmlar</h1></div>
+
+<div class="card">
+  <h2>Aktif alarmlar ({{ active|length }})</h2>
+  <table>
+    <thead><tr><th>Seviye</th><th>Nesne</th><th>Kural</th><th>Koşul</th><th class="r">İlk değer</th><th class="r">Son değer</th><th>Başlangıç</th></tr></thead>
+    <tbody>
+    {% for a in active %}
+      <tr><td><span class="badge {{ 'b-crit' if a.severity=='critical' else 'b-warn' }}">{{ SEVERITY[a.severity] }}</span></td>
+        <td>{{ ent(a) }}</td><td>{{ a.rule_name }}</td>
+        <td class="muted wrap">{% if a.check_id is not none %}{{ a.detail or '' }}{% else %}{{ LABELS[a.entity_type].get(a.metric, a.metric) }} {{ a.op }} {{ a.rule_threshold|num(2) }}{% endif %}</td>
+        <td class="r">{{ a.value|num(2) }}</td><td class="r">{{ a.cur_value|num(2) }}</td><td>{{ a.started_at|local }}</td></tr>
+    {% else %}<tr><td colspan="7" class="muted">Aktif alarm yok.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div class="card" id="kurallar">
+  <h2>Alarm kuralları</h2>
+  <p class="muted small" style="margin-top:-6px">VM ve host kurallarında değer, belirtilen süre boyunca alınan 20 saniyelik örneklerin ortalamasıdır. Datastore kurallarında süre kullanılmaz.
+    {% if not admin %}Kuralları sadece yöneticiler değiştirebilir.{% endif %}</p>
+  <div style="overflow:auto">
+  <table>
+    <thead><tr><th>Ad</th><th>Nesne</th><th>Metrik</th><th>Koşul</th><th>Süre (dk)</th><th>Seviye</th><th>Kapsam</th><th>Aktif</th><th>E-posta</th>{% if admin %}<th></th>{% endif %}</tr></thead>
+    <tbody>
+    {% for r in rules %}
+      {% if admin %}
+      <tr>
+        <td><form id="f{{ r.id }}" method="post" action="{{ url_for('rule_update', rid=r.id) }}"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"></form><input form="f{{ r.id }}" name="name" value="{{ r.name }}" style="width:200px"></td>
+        <td><select form="f{{ r.id }}" name="entity_type" class="et">{% for k, l in ENTITY_LABELS.items() if k in LABELS %}<option value="{{ k }}" {{ 'selected' if k==r.entity_type }}>{{ l }}</option>{% endfor %}</select></td>
+        <td><select form="f{{ r.id }}" name="metric" class="mt" data-v="{{ r.metric }}"></select></td>
+        <td style="white-space:nowrap"><select form="f{{ r.id }}" name="op"><option {{ 'selected' if r.op=='>' }}>&gt;</option><option {{ 'selected' if r.op=='<' }}>&lt;</option></select>
+          <input form="f{{ r.id }}" name="threshold" value="{{ "%g"|format(r.threshold) }}" style="width:80px"></td>
+        <td><input form="f{{ r.id }}" name="duration_min" type="number" min="0" value="{{ r.duration_min }}" style="width:70px"></td>
+        <td><select form="f{{ r.id }}" name="severity"><option value="warning" {{ 'selected' if r.severity=='warning' }}>Uyarı</option><option value="critical" {{ 'selected' if r.severity=='critical' }}>Kritik</option></select></td>
+        <td>{{ scope_btn(r) }}</td>
+        <td><input form="f{{ r.id }}" type="checkbox" name="enabled" {{ 'checked' if r.enabled }}></td>
+        <td><input form="f{{ r.id }}" type="checkbox" name="notify" {{ 'checked' if r.notify }}></td>
+        <td><div class="btns"><button form="f{{ r.id }}" class="btn sm">Kaydet</button>
+          <button form="f{{ r.id }}" class="btn sm d" formaction="{{ url_for('rule_delete', rid=r.id) }}" onclick="return confirm('Kural ve alarm geçmişi silinsin mi?')">Sil</button></div></td>
+      </tr>
+      {% else %}
+      <tr><td>{{ r.name }}</td><td>{{ ENTITY_LABELS[r.entity_type] }}</td><td>{{ LABELS[r.entity_type].get(r.metric, r.metric) }}</td>
+        <td>{{ r.op }} {{ r.threshold|num(2) }}</td><td>{{ r.duration_min }}</td><td>{{ SEVERITY[r.severity] }}</td>
+        <td>{{ scope_btn(r) }}</td>
+        <td>{{ 'Evet' if r.enabled else 'Hayır' }}</td><td>{{ 'Evet' if r.notify else 'Hayır' }}</td></tr>
+      {% endif %}
+    {% endfor %}
+    {% if admin %}
+      <tr style="background:var(--soft)">
+        <td><form id="fnew" method="post" action="{{ url_for('rule_create') }}"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"></form><input form="fnew" name="name" placeholder="Yeni kural adı" style="width:200px"></td>
+        <td><select form="fnew" name="entity_type" class="et">{% for k, l in ENTITY_LABELS.items() if k in LABELS %}<option value="{{ k }}">{{ l }}</option>{% endfor %}</select></td>
+        <td><select form="fnew" name="metric" class="mt"></select></td>
+        <td style="white-space:nowrap"><select form="fnew" name="op"><option>&gt;</option><option>&lt;</option></select> <input form="fnew" name="threshold" value="0" style="width:80px"></td>
+        <td><input form="fnew" name="duration_min" type="number" min="0" value="5" style="width:70px"></td>
+        <td><select form="fnew" name="severity"><option value="warning">Uyarı</option><option value="critical">Kritik</option></select></td>
+        <td class="muted small">kayıttan sonra</td>
+        <td><input form="fnew" type="checkbox" name="enabled" checked></td><td><input form="fnew" type="checkbox" name="notify" checked></td>
+        <td><button form="fnew" class="btn sm p">Ekle</button></td>
+      </tr>
+    {% endif %}
+    </tbody>
+  </table>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Alarm geçmişi (son 200)</h2>
+  <div class="tablewrap" style="max-height:500px">
+  <table>
+    <thead><tr><th>Seviye</th><th>Nesne</th><th>Kural</th><th class="r">İlk değer</th><th class="r">Son değer</th><th>Başlangıç</th><th>Bitiş</th></tr></thead>
+    <tbody>
+    {% for a in history %}
+      <tr><td><span class="badge {{ 'b-crit' if a.severity=='critical' else 'b-warn' }}">{{ SEVERITY[a.severity] }}</span></td>
+        <td>{{ ent(a) }}</td><td>{{ a.rule_name }}</td><td class="r">{{ a.value|num(2) }}</td><td class="r">{{ a.cur_value|num(2) }}</td>
+        <td>{{ a.started_at|local }}</td><td>{{ a.resolved_at|local }}</td></tr>
+    {% else %}<tr><td colspan="7" class="muted">Kayıt yok.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+<div class="modal-bg" id="scopeModal"><div class="modal" style="width:760px">
+  <h2 id="sc_title">Kural kapsamı</h2>
+  <p class="muted small" id="sc_desc" style="margin-top:-6px"></p>
+  <div class="btns" style="margin-bottom:10px">
+    <label class="check"><input type="radio" name="sc_scope" value="all"> Tüm nesnelere uygula (işareti kaldırılanlar hariç)</label>
+    <label class="check" style="margin-left:14px"><input type="radio" name="sc_scope" value="selected"> Sadece işaretlenenlere uygula</label>
+  </div>
+  <div class="btns" style="margin-bottom:8px">
+    <input id="sc_q" placeholder="Ara..." style="width:220px">
+    <button type="button" class="btn sm" id="sc_all">Görünenleri işaretle</button>
+    <button type="button" class="btn sm" id="sc_none">Görünenlerin işaretini kaldır</button>
+    <label class="check"><input type="checkbox" id="sc_only"> Sadece işaretli / özel eşikli</label>
+  </div>
+  <div style="max-height:52vh;overflow:auto;border:1px solid var(--line);border-radius:6px">
+    <table><thead><tr><th style="width:70px">Uygula</th><th>Ad</th><th>Bilgi</th><th>Özel eşik</th></tr></thead><tbody id="sc_rows"></tbody></table>
+  </div>
+  <p class="muted small">Özel eşik boş bırakılırsa kuralın varsayılan eşiği kullanılır.</p>
+  <div class="btns" style="justify-content:flex-end;margin-top:12px">
+    <button type="button" class="btn" id="sc_cancel">{{ 'Vazgeç' if admin else 'Kapat' }}</button>
+    {% if admin %}<button type="button" class="btn p" id="sc_save">Kaydet</button>{% endif %}
+  </div>
+</div></div>
+{% endblock %}
+{% block scripts %}
+<script>
+const L = {{ LABELS|tojson }};
+const ADMIN = {{ 'true' if current_user.can('admin') else 'false' }};
+let SC = null;
+const scM = document.getElementById('scopeModal');
+function scRender() {
+  const q = document.getElementById('sc_q').value.trim().toLocaleLowerCase('tr');
+  const only = document.getElementById('sc_only').checked;
+  const def = SC.rule.threshold;
+  document.getElementById('sc_rows').innerHTML = SC.entities.map((e, i) => {
+    if (q && !(e.name + ' ' + e.info).toLocaleLowerCase('tr').includes(q)) return '';
+    if (only && !e.apply && e.threshold === null) return '';
+    return `<tr><td><input type="checkbox" data-i="${i}" class="sc_ap" ${e.apply ? 'checked' : ''} ${ADMIN ? '' : 'disabled'}></td>
+      <td>${esc(e.name)}${e.muted ? ' <span class="badge b-off" title="Bu VM için tüm alarmlar kapalı">alarmlar kapalı</span>' : ''}</td>
+      <td class="muted small">${esc(e.info)}</td>
+      <td><input data-i="${i}" class="sc_th" value="${e.threshold ?? ''}" placeholder="${esc(fmt(def, 2))}" style="width:90px" ${ADMIN ? '' : 'disabled'}></td></tr>`;
+  }).join('');
+  document.querySelectorAll('.sc_ap').forEach(c => c.onchange = () => SC.entities[c.dataset.i].apply = c.checked);
+  document.querySelectorAll('.sc_th').forEach(c => c.oninput = () => {
+    const v = c.value.trim(); SC.entities[c.dataset.i].threshold = v === '' ? null : v; });
+}
+document.querySelectorAll('[data-scope]').forEach(b => b.onclick = async () => {
+  try { SC = await api(`/api/rules/${b.dataset.scope}/scope`); } catch (e) { toast(e.message, true); return; }
+  document.getElementById('sc_title').textContent = `Kapsam: ${SC.rule.name}`;
+  document.getElementById('sc_desc').textContent = `${SC.metric_label} ${SC.rule.op} ${fmt(SC.rule.threshold, 2)} (varsayılan eşik)`;
+  document.querySelectorAll('[name=sc_scope]').forEach(r => { r.checked = r.value === SC.rule.scope; r.disabled = !ADMIN; });
+  document.getElementById('sc_q').value = ''; document.getElementById('sc_only').checked = false;
+  scRender(); scM.classList.add('show');
+});
+document.querySelectorAll('[name=sc_scope]').forEach(r => r.onchange = () => {
+  if (r.value === SC.rule.scope) return;
+  SC.rule.scope = r.value;
+  SC.entities.forEach(e => e.apply = r.value === 'all');
+  scRender();
+});
+const bulk = on => document.querySelectorAll('.sc_ap').forEach(c => { c.checked = on; SC.entities[c.dataset.i].apply = on; });
+document.getElementById('sc_all').onclick = () => bulk(true);
+document.getElementById('sc_none').onclick = () => bulk(false);
+document.getElementById('sc_q').oninput = scRender;
+document.getElementById('sc_only').onchange = scRender;
+document.getElementById('sc_cancel').onclick = () => scM.classList.remove('show');
+const scSave = document.getElementById('sc_save');
+if (scSave) scSave.onclick = async () => {
+  try {
+    await api(`/api/rules/${SC.rule.id}/scope`, {method: 'POST', body: {scope: SC.rule.scope,
+      rows: SC.entities.map(e => ({moid: e.moid, apply: e.apply, threshold: e.threshold}))}});
+    toast('Kapsam kaydedildi'); setTimeout(() => location.reload(), 600);
+  } catch (e) { toast(e.message, true); }
+};
+
+document.querySelectorAll('tr').forEach(tr => {
+  const et = tr.querySelector('select.et'), mt = tr.querySelector('select.mt');
+  if (!et || !mt) return;
+  const fill = () => {
+    const cur = mt.value || mt.dataset.v;
+    mt.innerHTML = Object.entries(L[et.value]).map(([k, l]) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${esc(l)}</option>`).join('');
+  };
+  et.addEventListener('change', () => { mt.dataset.v = ''; mt.value = ''; fill(); });
+  fill();
+});
+</script>
+{% endblock %}

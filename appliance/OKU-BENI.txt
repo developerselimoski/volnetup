@@ -1,0 +1,32 @@
+VOLNETUP APPLIANCE (OVA) HAZIRLAMA
+==================================
+
+1) ESXi/vCenter'da yeni VM oluşturun
+   - Guest OS: Ubuntu Linux (64-bit), 2 vCPU, 4 GB RAM, 40 GB disk (thin), ağ kartı VMXNET3
+   - Ubuntu Server 24.04 LTS ISO'sunu bağlayıp kurun:
+       * Kurulumda kullanıcı adı: volans (parola önemli değil, betik Volans yapar)
+       * "Install OpenSSH server" işaretli olsun
+       * Ağ: DHCP (internet erişimi gerekli)
+
+2) Paketi VM'e kopyalayın (WinSCP ile /tmp'ye) ve çalıştırın:
+       cd /tmp && rm -rf vmmon && tar xzf volnetup-1.12-appliance.tar.gz && sudo bash vmmon/appliance/prepare-appliance.sh
+   Daha küçük OVA için sonuna --zero ekleyin.
+   Betik bitince VM kendini kapatır. VM'i bu aşamadan sonra AÇMAYIN (açılırsa ilk açılış çalışır,
+   şablon "kullanılmış" olur; o durumda betiği tekrar çalıştırın).
+
+3) vCenter'da VM'e sağ tık > Template > Export OVF Template > Format: OVA (tek dosya)
+
+4) Kullanım: OVA'yı Deploy OVF Template ile içe aktarıp açın.
+   - Konsol ekranında web adresi görünür (https://<DHCP IP>)
+   - Tarayıcıda açın: kullanıcı admin, parola Volans -> ilk kurulum sihirbazı
+   - Sihirbaz bitince sunucu yeniden başlar ve seçilen IP/port ile açılır.
+   - Ağa ulaşılamazsa konsolda volans kullanıcısıyla girip:  sudo volnetup-dhcp
+
+5) Guacamole (VM ekranına bağlanma) OVA'nın içinde hazır gelir:
+   - Konteynerler: vmmon-guacd, vmmon-guacamole (veritabanı: Volnetup MySQL'inde guacamole_db)
+   - Guacamole web arayüzü: http://<sunucu IP>:8092/guacamole
+   - guacadmin parolası her OVA kopyasında ilk açılışta rastgele üretilir:
+       sudo cat /opt/vmmon/guacamole/guacadmin.txt
+   - Volnetup Ayarlar > Guacamole otomatik doldurulur; Sanal Makineler listesindeki ekran düğmesi hemen çalışır.
+   - Sorun olursa:  sudo bash /opt/vmmon/guacamole/guac-init.sh
+

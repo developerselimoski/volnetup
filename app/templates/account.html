@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Hesabım{% endblock %}
+{% block content %}
+<div class="topline"><h1>Hesabım</h1></div>
+<div class="card" style="max-width:420px">
+  <h2>Şifre değiştir</h2>
+  <form method="post">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <label>Mevcut şifre</label><input name="current" type="password" required autocomplete="current-password" style="width:100%;margin-bottom:10px">
+    <label>Yeni şifre (en az 8 karakter)</label><input name="new" type="password" required autocomplete="new-password" style="width:100%;margin-bottom:10px">
+    <label>Yeni şifre (tekrar)</label><input name="new2" type="password" required autocomplete="new-password" style="width:100%;margin-bottom:14px">
+    <button class="btn p">Değiştir</button>
+  </form>
+</div>
+{% endblock %}

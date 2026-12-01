@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% from "_macros.html" import power %}
+{% block title %}{{ host.name }}{% endblock %}
+{% block content %}
+<div class="topline"><h1>{{ host.name }}</h1>
+  {% if host.connection_state == 'connected' %}<span class="badge b-ok">bağlı</span>{% else %}<span class="badge b-crit">{{ host.connection_state }}</span>{% endif %}</div>
+<div class="grid g2">
+  <div class="card">
+    <h2>Bilgiler</h2>
+    <div class="kv">
+      <div>Cluster</div><div>{{ host.cluster or '-' }}</div>
+      <div>Model</div><div>{{ host.model or '-' }}</div>
+      <div>Sürüm</div><div>{{ host.version or '-' }}</div>
+      <div>CPU</div><div>{{ host.cpu_cores }} çekirdek × {{ host.cpu_mhz }} MHz ({{ (host.cpu_cores * host.cpu_mhz / 1000)|num(1) }} GHz)</div>
+      <div>RAM</div><div>{{ (host.mem_mb / 1024)|num(0) }} GB</div>
+      <div>VM sayısı</div><div>{{ host.vm_count }}</div>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Anlık değerler {% if m %}<span class="muted small" style="font-weight:400">({{ m.ts|local('%H:%M:%S') }})</span>{% endif %}</h2>
+    {% if m %}<div class="kv">
+      {% for c, d, u in [('cpu_pct',1,'%'),('cpu_mhz',0,'MHz'),('mem_pct',1,'%'),('mem_consumed_mb',0,'MB'),('mem_balloon_mb',0,'MB'),('disk_read_kbps',0,'KB/s'),('disk_write_kbps',0,'KB/s'),('disk_lat_ms',1,'ms'),('net_rx_kbps',0,'KB/s'),('net_tx_kbps',0,'KB/s')] %}
+        <div>{{ LABELS.host[c] }}</div><div>{{ m[c]|num(d) }} {{ u if m[c] is not none }}</div>
+      {% endfor %}
+    </div>{% else %}<p class="muted">Henüz veri yok.</p>{% endif %}
+  </div>
+</div>
+
+<div class="topline"><h2 style="margin:0">Performans</h2><div class="seg" id="range"></div><span class="spacer"></span><span class="muted small" id="res"></span></div>
+<div class="grid g2" id="charts"></div>
+
+<div class="card" style="margin-top:16px;padding:0">
+  <h2 style="padding:14px 16px 0">Bu host'taki sanal makineler</h2>
+  <table class="sortable">
+    <thead><tr><th class="sort">Ad</th><th class="sort">Durum</th><th class="sort r">vCPU</th><th class="sort r">RAM</th><th class="sort r">CPU %</th><th class="sort r">Ready %</th><th class="sort r">RAM %</th><th class="sort r">Disk gec.</th></tr></thead>
+    <tbody>
+    {% for v in vms %}
+      <tr><td><a href="{{ url_for('vm_page', moid=v.moid) }}">{{ v.name }}</a></td><td>{{ power(v.power_state) }}</td>
+        <td class="r">{{ v.num_cpu }}</td><td class="r" data-v="{{ v.mem_mb }}">{{ ((v.mem_mb or 0) / 1024)|num(1) }} GB</td>
+        <td class="r" data-v="{{ v.m.cpu_pct if v.m.cpu_pct is defined and v.m.cpu_pct is not none else -1 }}">{{ v.m.cpu_pct|num(1) }}</td>
+        <td class="r" data-v="{{ v.m.ready_pct if v.m.ready_pct is defined and v.m.ready_pct is not none else -1 }}">{{ v.m.ready_pct|num(2) }}</td>
+        <td class="r" data-v="{{ v.m.mem_pct if v.m.mem_pct is defined and v.m.mem_pct is not none else -1 }}">{{ v.m.mem_pct|num(1) }}</td>
+        <td class="r" data-v="{{ v.m.disk_lat_ms if v.m.disk_lat_ms is defined and v.m.disk_lat_ms is not none else -1 }}">{{ v.m.disk_lat_ms|num(0) }}</td></tr>
+    {% else %}<tr><td colspan="8" class="muted">VM yok</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+document.getElementById('range').innerHTML = rangeButtons();
+new MetricCharts({
+  el: document.getElementById('charts'), url: `/api/host/${encodeURIComponent({{ host.moid|tojson }})}/metrics`,
+  rangeEl: document.getElementById('range'), labels: {{ LABELS.host|tojson }},
+  onMeta: d => document.getElementById('res').textContent = `Çözünürlük: ${d.resolution} · ${d.ts.length} nokta`,
+  groups: [
+    {title: 'CPU (%)', cols: ['cpu_pct'], d: 1, max: 100},
+    {title: 'RAM (%)', cols: ['mem_pct'], d: 1, max: 100},
+    {title: 'CPU (MHz)', cols: ['cpu_mhz'], d: 0},
+    {title: 'RAM (MB)', cols: ['mem_consumed_mb', 'mem_balloon_mb'], d: 0},
+    {title: 'Disk throughput (KB/s)', cols: ['disk_read_kbps', 'disk_write_kbps'], d: 0},
+    {title: 'Disk gecikmesi (ms)', cols: ['disk_lat_ms'], d: 1},
+    {title: 'Ağ (KB/s)', cols: ['net_rx_kbps', 'net_tx_kbps'], d: 0},
+  ],
+});
+</script>
+{% endblock %}

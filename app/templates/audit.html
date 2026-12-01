@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}İşlem Kayıtları{% endblock %}
+{% block content %}
+<div class="topline"><h1>İşlem Kayıtları</h1><span class="muted small">Son 500 kayıt</span></div>
+<div class="card" style="padding:0">
+  <div class="tablewrap">
+  <table>
+    <thead><tr><th>Zaman</th><th>Kullanıcı</th><th>IP</th><th>İşlem</th><th>Hedef</th><th>Ayrıntı</th><th>Sonuç</th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+      <tr><td>{{ r.ts|local }}</td><td>{{ r.username or '-' }}</td><td class="muted">{{ r.ip or '' }}</td>
+        <td>{{ ACTIONS.get(r.action, r.action) }}</td><td>{{ r.target or '' }}</td>
+        <td class="wrap small muted">{{ r.detail or '' }}</td>
+        <td class="{{ 'hot-c' if (r.result or '').startswith(('HATA','FAIL')) }}">{{ r.result or '' }}</td></tr>
+    {% else %}<tr><td colspan="7" class="muted">Kayıt yok</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}

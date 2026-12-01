@@ -1,0 +1,301 @@
+{% extends "base.html" %}
+{% from "_macros.html" import bar, power %}
+{% block title %}Panel{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='gridstack.min.css') }}">{% endblock %}
+{% block content %}
+{% set admin = current_user.can('admin') %}
+<div class="topline"><h1>Genel Bakış</h1><span class="spacer"></span>
+  <span class="muted small">Veriler 60 saniyede bir yenilenir</span>
+  {% if admin %}<button type="button" class="btn sm" id="dwReset">Varsayılan düzen</button>
+  <button type="button" class="btn p" id="dwAdd">+ Widget ekle</button>{% endif %}</div>
+{% if admin %}<p class="muted small" style="margin:-6px 0 8px">Widget'ları başlığından tutup sürükleyebilir, sağ alt köşesinden boyutlandırabilirsiniz. Düzen tüm kullanıcılar için otomatik kaydedilir.</p>{% endif %}
+<div class="grid-stack" id="dash"></div>
+
+<div class="dw-panel" id="dwPanel" hidden>
+  <div class="dw-ph"><b>Widget ekle</b><span class="spacer"></span><button type="button" class="btn sm" id="dwClose">Kapat</button></div>
+  <input id="dwQ" placeholder="Ara..." style="width:100%;margin-bottom:10px">
+  <div id="dwList"></div>
+</div>
+<div class="dw-panel" id="dwCfg" hidden>
+  <div class="dw-ph"><b>VM / host grafiği</b><span class="spacer"></span><button type="button" class="btn sm" data-cfgclose>Kapat</button></div>
+  <label>Tür</label>
+  <div class="btns" style="margin-bottom:10px"><button type="button" class="btn sm" data-et="vm">Sanal makine</button><button type="button" class="btn sm" data-et="host">Host</button></div>
+  <label>Ara</label><input id="cfgQ" placeholder="Ad ile ara..." style="width:100%">
+  <div id="cfgList" class="dw-pick"></div>
+</div>
+
+<div id="wtpl" hidden>
+<div data-w="stat_vms"><div class="stat ico"><div class="si c-blue"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/><path d="M7 8h4M7 11h6"/></svg></div><div><div class="l">Sanal makine</div><div class="v">{{ counts.vms }}</div><div class="s">{{ counts.on }} açık · {{ counts.vms - counts.on }} kapalı</div></div></div></div>
+<div data-w="stat_vcpu"><div class="stat ico"><div class="si c-violet"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg></div><div><div class="l">Açık VM vCPU</div><div class="v">{{ counts.vcpu }}</div><div class="s">toplam atanmış vCPU</div></div></div></div>
+<div data-w="stat_hosts"><div class="stat ico"><div class="si c-teal"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.01M7 17.5h.01M11 6.5h6M11 17.5h6"/></svg></div><div><div class="l">Host</div><div class="v">{{ hosts|length }}</div><div class="s">{{ hosts|selectattr('connection_state','equalto','connected')|list|length }} bağlı</div></div></div></div>
+<div data-w="stat_alarms"><div class="stat ico"><div class="si {{ 'c-red' if alarms else 'c-green' }}">{% if alarms %}<svg viewBox="0 0 24 24"><path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>{% else %}<svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>{% endif %}</div><div><div class="l">Aktif alarm</div><div class="v" style="color:{{ 'var(--crit)' if alarms else 'var(--ok)' }}">{{ status.open_alarms }}</div><div class="s"><a href="{{ url_for('alarms_page') }}">Alarmlara git</a></div></div></div></div>
+<div data-w="hosts"><div style="overflow-x:auto"><table>
+      <thead><tr><th>Host</th><th>Durum</th><th>CPU</th><th>RAM</th><th class="r">Disk gec.</th></tr></thead>
+      <tbody>
+      {% for h in hosts %}
+        <tr>
+          <td><a href="{{ url_for('host_page', moid=h.moid) }}">{{ h.name }}</a>{% if h.cluster or MULTI_VC %}<div class="muted small">{{ ([VCS.get(h.vcenter_id, '') if MULTI_VC else '', h.cluster or '']|select|join(' · ')) }}</div>{% endif %}</td>
+          <td>{% if h.connection_state == 'connected' %}<span class="badge b-ok">bağlı</span>{% else %}<span class="badge b-crit">{{ h.connection_state }}</span>{% endif %}</td>
+          <td style="width:20%">{{ bar(h.m.cpu_pct) }}</td>
+          <td style="width:20%">{{ bar(h.m.mem_pct) }}</td>
+          <td class="r">{{ h.m.disk_lat_ms|num(0) }} ms</td>
+        </tr>
+      {% else %}<tr><td colspan="5" class="muted">Henüz host yok</td></tr>{% endfor %}
+      </tbody>
+    </table></div></div>
+<div data-w="datastores"><div style="overflow-x:auto"><table>
+      <thead><tr><th>Datastore</th><th>Doluluk</th><th class="r">Boş</th><th class="r">Kapasite</th></tr></thead>
+      <tbody>
+      {% for d in dss %}
+        <tr><td>{{ d.name }}{% if MULTI_VC %}<div class="muted small">{{ VCS.get(d.vcenter_id, '') }}</div>{% endif %}</td><td style="width:40%">{{ bar(d.used_pct) }}</td>
+          <td class="r">{{ d.free_gb|num(0) }} GB</td><td class="r">{{ d.capacity_gb|num(0) }} GB</td></tr>
+      {% else %}<tr><td colspan="4" class="muted">Henüz datastore yok</td></tr>{% endfor %}
+      </tbody>
+    </table></div></div>
+<div data-w="alarms">{% if alarms %}  <table>
+    <thead><tr><th>Seviye</th><th>Nesne</th><th>Kural</th><th class="r">Değer</th><th>Başlangıç</th></tr></thead>
+    <tbody>
+    {% for a in alarms %}
+      <tr><td><span class="badge {{ 'b-crit' if a.severity=='critical' else 'b-warn' }}">{{ SEVERITY[a.severity] }}</span></td>
+        <td>{% if a.entity_type=='vm' %}<a href="{{ url_for('vm_page', moid=a.moid) }}">{{ a.entity_name }}</a>{% elif a.entity_type=='host' %}<a href="{{ url_for('host_page', moid=a.moid) }}">{{ a.entity_name }}</a>{% elif a.entity_type=='device' and a.moid.startswith('dev:') %}<a href="{{ url_for('device_page', did=a.moid[4:]|int) }}">{{ a.entity_name }}</a>{% else %}{{ a.entity_name }}{% endif %}
+          <span class="muted small">{{ ENTITY_LABELS[a.entity_type] }}</span></td>
+        <td>{{ a.rule_name }}</td><td class="r">{{ a.cur_value|num(2) }}</td><td>{{ a.started_at|local }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>{% else %}<p class="muted" style="margin:6px 0">Aktif alarm yok.</p>{% endif %}</div>
+{% for key, unit, d, w, c in [('ready_pct','%',2,5,10), ('cpu_pct','%',1,80,90), ('disk_lat_ms','ms',1,20,50),
+                              ('mem_pct','%',1,80,90), ('balloon_mb','MB',0,1,1024), ('net_rx_kbps','KB/s',0,1e12,1e12)] %}
+<div data-w="top_{{ key }}">    <table class="toplist">
+      <tbody>
+      {% for r in tops[key] %}
+        <tr><td class="nm"><a href="{{ url_for('vm_page', moid=r.moid) }}" title="{{ r.name }}">{{ r.name }}</a></td>
+          <td class="r {{ 'hot-c' if r.v >= c else ('hot-w' if r.v >= w else '') }}">{{ r.v|num(d) }} {{ unit }}</td></tr>
+      {% else %}<tr><td class="muted">Veri yok</td></tr>{% endfor %}
+      </tbody>
+    </table></div>
+{% endfor %}
+<div data-w="fav_vms">{% include "_favvms_table.html" %}</div>
+<div data-w="fav_devs">{% if fav_devs %}<table>
+  <thead><tr><th>Durum</th><th>Ad</th><th>Tür</th><th>Adres</th><th>Kontroller</th><th class="r">Alarm</th></tr></thead>
+  <tbody>{% for x in fav_devs %}{% set st = x.worst or 'pending' %}
+  <tr><td><span class="dv-dot {{ st }}"></span> <span class="small">{{ DEV_ST[st] }}</span></td>
+    <td><a href="{{ url_for('device_page', did=x.id) }}"><b>{{ x.name }}</b></a></td><td>{{ x.dtype }}</td><td>{{ x.address }}</td>
+    <td>{% if x.counts.crit %}<span class="badge b-crit">{{ x.counts.crit }} kritik</span> {% endif %}{% if x.counts.warn %}<span class="badge b-warn">{{ x.counts.warn }} uyarı</span> {% endif %}{% if x.counts.ok %}<span class="badge b-ok">{{ x.counts.ok }} normal</span>{% endif %}</td>
+    <td class="r">{% if x.alarms %}<span class="badge b-crit">{{ x.alarms }}</span>{% else %}<span class="muted">0</span>{% endif %}</td></tr>
+  {% endfor %}</tbody></table>
+  {% else %}<p class="muted" style="margin:6px 0">Henüz favori cihaz yok. Favori eklemek için <a href="{{ url_for('devices_page') }}">Cihazlar</a> listesindeki <span class="fav-star">☆</span> işaretine basın.</p>{% endif %}</div>
+<div data-w="dev_summary">{% if dev_n %}
+  <div class="dsum">
+    <a class="dsum-i crit" href="{{ url_for('devices_page') }}"><b>{{ dsum.crit }}</b><span>Kritik</span></a>
+    <a class="dsum-i warn" href="{{ url_for('devices_page') }}"><b>{{ dsum.warn }}</b><span>Uyarı</span></a>
+    <a class="dsum-i ok" href="{{ url_for('devices_page') }}"><b>{{ dsum.ok }}</b><span>Normal</span></a>
+    <a class="dsum-i unk" href="{{ url_for('devices_page') }}"><b>{{ dsum.unknown + dsum.pending + dsum.off }}</b><span>Diğer</span></a>
+  </div>
+  <table class="toplist"><tbody>{% for x in dev_bad %}
+    <tr><td class="nm"><span class="dv-dot {{ x.worst }}"></span> <a href="{{ url_for('device_page', did=x.id) }}">{{ x.name }}</a> <span class="muted small">{{ x.dtype }}</span></td>
+      <td class="r"><span class="badge {{ 'b-crit' if x.worst == 'crit' else 'b-warn' }}">{{ (x.counts.crit if x.worst == 'crit' else x.counts.warn) }} {{ 'kritik' if x.worst == 'crit' else 'uyarı' }}</span></td></tr>
+  {% else %}<tr><td class="muted">Sorunlu cihaz yok.</td></tr>{% endfor %}</tbody></table>
+  {% else %}<p class="muted" style="margin:6px 0">Henüz cihaz eklenmedi.</p>{% endif %}</div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='gridstack-all.js') }}"></script>
+<script>
+const ADMIN = {{ 'true' if current_user.can('admin') else 'false' }};
+const CAT = {{ CATALOG|tojson }};
+const VMS = {{ vm_list|tojson }}, HOSTS = {{ host_list|tojson }};
+const DESC = {
+  stat_vms: "Toplam / açık / kapalı VM sayısı", stat_vcpu: "Açık VM'lere atanmış toplam vCPU", stat_hosts: "Host ve bağlantı durumu",
+  stat_alarms: "Açık alarm sayısı", hosts: "Host'ların CPU, RAM ve disk gecikmesi", datastores: "Datastore doluluk oranları",
+  alarms: "Açık alarmların listesi", top_ready_pct: "En yüksek CPU Ready (son 5 dk)", top_cpu_pct: "En yüksek CPU kullanımı (son 5 dk)",
+  top_disk_lat_ms: "En yüksek disk gecikmesi (son 5 dk)", top_mem_pct: "En yüksek RAM kullanımı (son 5 dk)",
+  top_balloon_mb: "Ballooning yapan VM'ler", top_net_rx_kbps: "En çok ağ trafiği alan VM'ler",
+  fav_vms: "Favori sanal makinelerin listesi", fav_devs: "Favori cihazların durum listesi",
+  dev_summary: "Kritik / uyarı / normal cihaz sayıları ve sorunlu cihazlar", chart_total: "Tüm host'ların toplam CPU ve RAM kullanımı grafiği",
+  chart_entity: "Seçilen bir VM ya da host için CPU / RAM grafiği",
+};
+const STAT = new Set(['stat_vms', 'stat_vcpu', 'stat_hosts', 'stat_alarms']);
+const RLBL = {'1h': '1 saat', '6h': '6 saat', '24h': '24 saat', '7d': '7 gün'};
+let LAYOUT = {{ LAYOUT|tojson }};
+const CHARTS = {};
+
+const grid = GridStack.init({
+  column: 12, cellHeight: 64, margin: 7, float: false, animate: true,
+  handle: '.dw-h, .dw-stat .stat', staticGrid: !ADMIN, resizable: {handles: 'se'},
+  columnOpts: {breakpointForWindow: true, breakpoints: [{w: 900, c: 1}]},
+}, '#dash');
+
+function wTitle(it) {
+  if (it.t === 'chart_entity') return it.c ? `${it.c.et === 'vm' ? 'VM' : 'Host'}: ${it.c.name || it.c.moid}` : CAT[it.t][0];
+  return CAT[it.t][0];
+}
+function wHtml(it) {
+  const tpl = document.querySelector(`#wtpl [data-w="${it.t}"]`);
+  const chart = it.t.startsWith('chart_');
+  const menu = ADMIN ? `<div class="dw-menu"><button type="button" class="dw-mb" title="Menü">⋮</button><div class="dw-dd">
+      ${it.t === 'chart_entity' ? '<button type="button" data-act="cfg">VM / host seç</button>' : ''}
+      <button type="button" data-act="rm">Kaldır</button></div></div>` : '';
+  const rsel = chart ? `<select class="dw-range">${Object.entries(RLBL).map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>` : '';
+  const head = STAT.has(it.t) && !ADMIN ? '' : `<div class="dw-h${STAT.has(it.t) ? ' slim' : ''}"><span class="dw-t">${STAT.has(it.t) ? '' : esc(wTitle(it))}</span><span class="spacer"></span>${rsel}${menu}</div>`;
+  const body = chart ? `<div class="dw-chart"><canvas></canvas></div><div class="dw-cur"></div>` : (tpl ? tpl.innerHTML : '');
+  return `<div class="dw${STAT.has(it.t) ? ' dw-stat' : ''}" data-i="${esc(it.i)}">${head}<div class="dw-b">${body}</div></div>`;
+}
+function addItem(it, auto) {
+  const el = grid.addWidget({...(auto ? {autoPosition: true} : {x: it.x, y: it.y}), w: it.w, h: it.h, id: it.i, content: wHtml(it),
+                             minW: STAT.has(it.t) ? 2 : 3, minH: STAT.has(it.t) ? 2 : 3});
+  el._it = it;
+  if (it.t.startsWith('chart_')) initChart(el, it);
+  return el;
+}
+function build() {
+  Object.values(CHARTS).forEach(c => c.chart.destroy());
+  for (const k in CHARTS) delete CHARTS[k];
+  grid.batchUpdate(); grid.removeAll(); LAYOUT.forEach(addItem); grid.batchUpdate(false);
+}
+
+function initChart(el, it) {
+  const cv = el.querySelector('canvas');
+  if (it.t === 'chart_entity' && !it.c) {
+    el.querySelector('.dw-chart').innerHTML = `<p class="muted small" style="margin:12px 0">${ADMIN ? 'Menüden (⋮) bir VM ya da host seçin.' : 'Grafik için VM / host seçilmedi.'}</p>`;
+    return;
+  }
+  const st = CHARTS[it.i] = {it, el, range: '1h'};
+  const chart = new Chart(cv, {type: 'line', data: {datasets: [
+      {label: 'CPU %', data: [], borderColor: PALETTE[0], backgroundColor: PALETTE[0] + '22', borderWidth: 1.6, pointRadius: 0, tension: .15, fill: true},
+      {label: 'RAM %', data: [], borderColor: PALETTE[1], backgroundColor: PALETTE[1] + '18', borderWidth: 1.6, pointRadius: 0, tension: .15, fill: true}]},
+    options: {animation: false, responsive: true, maintainAspectRatio: false, parsing: false, interaction: {mode: 'index', intersect: false},
+      scales: {x: {type: 'linear', ticks: {maxTicksLimit: 6, callback: v => fmtTime(v, !['1h', '6h'].includes(st.range))}},
+               y: {beginAtZero: true, suggestedMax: 100, ticks: {callback: v => v + '%'}}},
+      plugins: {legend: {labels: {boxWidth: 12, boxHeight: 3}},
+                tooltip: {callbacks: {title: x => x.length ? fmtFull(x[0].parsed.x) : '', label: x => `${x.dataset.label}: ${fmt(x.parsed.y, 1)}`}}}}});
+  st.chart = chart;
+  el.querySelector('.dw-range').onchange = e => { CHARTS[it.i].range = e.target.value; loadChart(it.i); };
+  loadChart(it.i);
+}
+async function loadChart(id) {
+  const c = CHARTS[id]; if (!c) return;
+  const url = c.it.t === 'chart_total' ? `/api/dashboard/total?range=${c.range}` : `/api/${c.it.c.et}/${encodeURIComponent(c.it.c.moid)}/metrics?range=${c.range}`;
+  let d; try { d = await api(url); } catch (e) { return; }
+  const last = a => [...(a || [])].reverse().find(v => v !== null && v !== undefined);
+  c.chart.data.datasets[0].data = withGaps(d.ts, d.series.cpu_pct || []);
+  c.chart.data.datasets[1].data = withGaps(d.ts, d.series.mem_pct || []);
+  c.chart.update('none');
+  const cpu = last(d.series.cpu_pct), mem = last(d.series.mem_pct);
+  c.el.querySelector('.dw-cur').innerHTML = d.ts.length ? `Şu an <span>CPU</span> <b>${fmt(cpu, 0)}%</b> <span>RAM</span> <b>${fmt(mem, 0)}%</b>` : '<span>Veri yok</span>';
+}
+
+function collect() {
+  return grid.getGridItems().map(el => {
+    const n = el.gridstackNode, it = el._it;
+    return {i: it.i, t: it.t, x: n.x, y: n.y, w: n.w, h: n.h, ...(it.c ? {c: it.c} : {})};
+  });
+}
+let saveT;
+function save() {
+  if (!ADMIN) return;
+  clearTimeout(saveT);
+  saveT = setTimeout(async () => {
+    try { const r = await api('/api/dashboard/layout', {method: 'POST', body: {layout: collect()}}); LAYOUT = r.layout; }
+    catch (e) { toast('Panel düzeni kaydedilemedi: ' + e.message, true); }
+  }, 500);
+}
+grid.on('change', save);
+grid.on('resizestop', (e, el) => { const c = CHARTS[el._it && el._it.i]; if (c) c.chart.resize(); });
+
+document.getElementById('dash').addEventListener('click', async e => {
+  const mb = e.target.closest('.dw-mb');
+  document.querySelectorAll('.dw-menu.open').forEach(m => { if (!mb || m !== mb.parentNode) m.classList.remove('open'); });
+  if (mb) { mb.parentNode.classList.toggle('open'); return; }
+  const act = e.target.closest('[data-act]');
+  if (act) {
+    const el = act.closest('.grid-stack-item');
+    if (act.dataset.act === 'rm') {
+      const c = CHARTS[el._it.i]; if (c) { c.chart.destroy(); delete CHARTS[el._it.i]; }
+      grid.removeWidget(el); save();
+    } else openCfg(el);
+    return;
+  }
+  const fv = e.target.closest('[data-vfav]');
+  if (fv) {
+    fv.disabled = true;
+    try { await api(`/api/vms/${encodeURIComponent(fv.dataset.vfav)}/favorite`, {method: 'POST', body: {on: false}}); fv.closest('tr').remove(); }
+    catch (x) { toast('Kaydedilemedi: ' + x.message, true); fv.disabled = false; }
+  }
+});
+document.addEventListener('click', e => { if (!e.target.closest('.dw-menu')) document.querySelectorAll('.dw-menu.open').forEach(m => m.classList.remove('open')); });
+
+function nextId(t) { let n = 1; const ids = new Set(collect().map(x => x.i)); while (ids.has(`${t}-${n}`)) n++; return CAT[t][3] ? `${t}-${n}` : t; }
+function renderList() {
+  const have = new Set(collect().map(x => x.t)), q = (document.getElementById('dwQ').value || '').toLocaleLowerCase('tr');
+  document.getElementById('dwList').innerHTML = Object.entries(CAT).filter(([t, c]) => !q || (c[0] + ' ' + DESC[t]).toLocaleLowerCase('tr').includes(q)).map(([t, c]) => {
+    const used = have.has(t) && !c[3];
+    return `<button type="button" class="dw-cat${used ? ' used' : ''}" data-add="${t}" ${used ? 'disabled' : ''}><b><span class="plus">+</span> ${esc(c[0])}</b>
+      <span class="muted small">${esc(DESC[t] || '')}${used ? ' · panelde var' : ''}</span></button>`;
+  }).join('');
+}
+if (ADMIN) {
+  document.getElementById('dwAdd').onclick = () => { document.getElementById('dwCfg').hidden = true; document.getElementById('dwPanel').hidden = false; renderList(); };
+  document.getElementById('dwClose').onclick = () => document.getElementById('dwPanel').hidden = true;
+  document.getElementById('dwQ').oninput = renderList;
+  document.getElementById('dwList').onclick = e => {
+    const b = e.target.closest('[data-add]'); if (!b) return;
+    const t = b.dataset.add, it = {i: nextId(t), t, x: 0, y: 1000, w: CAT[t][1], h: CAT[t][2]};
+    const el = addItem(it, true);
+    save(); renderList();
+    el.scrollIntoView({behavior: 'smooth', block: 'center'});
+    if (t === 'chart_entity') openCfg(el);
+    toast(`${CAT[t][0]} eklendi`);
+  };
+  document.getElementById('dwReset').onclick = async () => {
+    if (!confirm("Panel varsayılan düzene dönsün mü? Eklenen widget'lar kaldırılır.")) return;
+    try { const r = await api('/api/dashboard/layout', {method: 'POST', body: {reset: true}}); LAYOUT = r.layout; grid.off('change'); build(); grid.on('change', save); }
+    catch (e) { toast(e.message, true); }
+  };
+}
+
+let cfgEl = null, cfgEt = 'vm';
+function openCfg(el) {
+  cfgEl = el; cfgEt = (el._it.c && el._it.c.et) || 'vm';
+  document.getElementById('dwPanel').hidden = true; document.getElementById('dwCfg').hidden = false;
+  document.getElementById('cfgQ').value = ''; renderCfg(); document.getElementById('cfgQ').focus();
+}
+function renderCfg() {
+  document.querySelectorAll('#dwCfg [data-et]').forEach(b => b.classList.toggle('p', b.dataset.et === cfgEt));
+  const q = document.getElementById('cfgQ').value.trim().toLocaleLowerCase('tr');
+  const list = (cfgEt === 'vm' ? VMS : HOSTS).filter(x => !q || (x.name || '').toLocaleLowerCase('tr').includes(q)).slice(0, 200);
+  document.getElementById('cfgList').innerHTML = list.map(x => `<button type="button" data-moid="${esc(x.moid)}">${esc(x.name || x.moid)}</button>`).join('') || '<p class="muted small">Sonuç yok</p>';
+}
+document.getElementById('dwCfg').addEventListener('click', e => {
+  if (e.target.closest('[data-cfgclose]')) { document.getElementById('dwCfg').hidden = true; return; }
+  const et = e.target.closest('[data-et]'); if (et) { cfgEt = et.dataset.et; renderCfg(); return; }
+  const m = e.target.closest('[data-moid]'); if (!m || !cfgEl) return;
+  const it = cfgEl._it;
+  it.c = {et: cfgEt, moid: m.dataset.moid, name: m.textContent};
+  const c = CHARTS[it.i]; if (c) { c.chart.destroy(); delete CHARTS[it.i]; }
+  cfgEl.querySelector('.dw-t').textContent = wTitle(it);
+  cfgEl.querySelector('.dw-b').innerHTML = '<div class="dw-chart"><canvas></canvas></div><div class="dw-cur"></div>';
+  initChart(cfgEl, it);
+  document.getElementById('dwCfg').hidden = true;
+  save();
+});
+document.getElementById('cfgQ').addEventListener('input', renderCfg);
+
+async function refresh() {
+  if (document.hidden || document.querySelector('.grid-stack-item.ui-draggable-dragging, .grid-stack-item.ui-resizable-resizing')) return;
+  try {
+    const r = await fetch(location.pathname, {credentials: 'same-origin'});
+    if (!r.ok) return;
+    const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
+    document.getElementById('wtpl').innerHTML = doc.getElementById('wtpl').innerHTML;
+    grid.getGridItems().forEach(el => {
+      if (el._it.t.startsWith('chart_')) return;
+      const tpl = document.querySelector(`#wtpl [data-w="${el._it.t}"]`);
+      if (tpl) el.querySelector('.dw-b').innerHTML = tpl.innerHTML;
+    });
+  } catch (e) {}
+  Object.keys(CHARTS).forEach(k => { if (['1h', '6h'].includes(CHARTS[k].range)) loadChart(k); });
+}
+build();
+setInterval(refresh, 60000);
+</script>
+{% endblock %}

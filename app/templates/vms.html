@@ -1,0 +1,158 @@
+{% extends "base.html" %}
+{% block title %}Sanal Makineler{% endblock %}
+{% block content %}
+<div class="topline">
+  <h1>Sanal Makineler</h1>
+  <input id="q" placeholder="Ad, IP veya işletim sistemi ara..." style="width:260px">
+  <select id="fpower"><option value="">Tüm durumlar</option><option value="poweredOn">Açık</option><option value="poweredOff">Kapalı</option><option value="suspended">Askıda</option></select>
+  {% if MULTI_VC %}<select id="fvc"><option value="">Tüm vCenter'lar</option>{% for id, n in VCS.items() %}<option value="{{ id }}">{{ n }}</option>{% endfor %}</select>{% endif %}
+  <select id="fhost"><option value="">Tüm host'lar</option>{% for h in hosts %}<option value="{{ h.moid }}">{{ h.name }}</option>{% endfor %}</select>
+  <label class="check"><input type="checkbox" id="falarm"> Sadece alarmdakiler</label>
+  <label class="check"><input type="checkbox" id="ftpl"> Şablonları göster</label>
+  <button type="button" class="btn sm" data-export="#t" data-title="Sanal Makineler">Excel'e aktar</button>
+  <span class="spacer"></span>
+  <span class="muted small" id="cnt"></span>
+</div>
+<div class="card" style="padding:0">
+  <div class="tablewrap">
+  <table id="t">
+    <thead><tr>
+      <th class="sort" data-k="name">Ad</th><th class="sort c" data-k="ostype" title="İşletim sistemi">OS</th>{% if GUAC %}<th class="c" data-noexport title="Ekrana bağlan (Guacamole)"></th>{% endif %}<th class="sort" data-k="power">Durum</th>{% if MULTI_VC %}<th class="sort" data-k="vc">vCenter</th>{% endif %}<th class="sort" data-k="host">Host</th>
+      <th class="sort r" data-k="cpu">vCPU</th><th class="sort r" data-k="mem_mb">RAM</th>
+      <th class="sort r" data-k="cpu_pct">CPU %</th><th class="sort r" data-k="ready_pct">Ready %</th>
+      <th class="sort r" data-k="mem_pct">RAM %</th><th class="sort r" data-k="balloon_mb">Balloon</th>
+      <th class="sort r" data-k="disk_lat_ms">Disk gec.</th><th class="sort r" data-k="iops">IOPS</th>
+      <th class="sort r" data-k="net">Ağ KB/s</th><th class="sort" data-k="ip">IP</th><th class="sort c" data-k="fav" data-noexport title="Favori">★</th><th class="sort" data-k="mon_rank" data-noexport>VM izleme</th>
+    </tr></thead>
+    <tbody></tbody>
+  </table>
+  </div>
+</div>
+<p class="muted small">Değerler son 20 saniyelik örneğe aittir ve 20 saniyede bir yenilenir. Ready %, vCPU başına normalize edilmiştir.</p>
+{% endblock %}
+{% block scripts %}
+<script>
+let VMS = [], sortK = 'name', sortDir = 1;
+const MON_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>';
+const MULTI = {{ 'true' if MULTI_VC else 'false' }};
+const $ = id => document.getElementById(id);
+try { const s = JSON.parse(localStorage.getItem('vmfilter') || '{}');
+  ['q','fpower','fhost'].forEach(k => { if (s[k] !== undefined) $(k).value = s[k]; });
+  ['falarm','ftpl'].forEach(k => { if (s[k] !== undefined) $(k).checked = s[k]; }); } catch (e) {}
+
+const STATIC = '{{ url_for('static', filename='') }}';
+function osType(os) {
+  const s = (os || '').toLowerCase();
+  if (s.includes('windows')) return 'windows';
+  if (/linux|ubuntu|debian|centos|red hat|rhel|rocky|alma|suse|fedora|photon|oracle/.test(s)) return 'linux';
+  return 'other';
+}
+const OS_OTHER = '<svg class="os-ico os-other" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>';
+const GUAC = {{ 'true' if GUAC else 'false' }}, GUAC_MODE = {{ GUAC_MODE|tojson }};
+const CON_ICO = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8M12 17v4"/><path d="M10 8.5l3.5 2-3.5 2z"/></svg>';
+function conCell(v) {
+  const t = osType(v.os);
+  if (v.template) return '';
+  if (v.power !== 'poweredOn') return `<span class="con-btn off" title="VM kapalı">${CON_ICO}</span>`;
+  if (t === 'other') return `<span class="con-btn off" title="İşletim sistemi bilinmiyor">${CON_ICO}</span>`;
+  return `<button type="button" class="con-btn" data-con="${esc(v.moid)}" title="Ekrana bağlan (${t === 'windows' ? 'RDP' : 'SSH'} · Guacamole)">${CON_ICO}</button>`;
+}
+async function openConsole(b) {
+  const v = VMS.find(x => x.moid === b.dataset.con); if (!v) return;
+  const w = GUAC_MODE === 'popup'
+    ? window.open('', 'vnc_' + v.moid.replace(/\W/g, '_'), 'width=1280,height=800,menubar=no,toolbar=no,location=no,status=no,resizable=yes')
+    : window.open('', '_blank');
+  if (w) { try { w.opener = null; } catch (x) {} }
+  if (w) w.document.write(`<title>${esc(v.name)}</title><body style="font:15px system-ui;padding:30px;color:#555">${esc(v.name)} ekranına bağlanılıyor...</body>`);
+  b.disabled = true; b.classList.add('busy');
+  try {
+    const r = await api(`/api/vm/${encodeURIComponent(v.moid)}/console`, {method: 'POST', body: {}});
+    const url = r.url.replace('{host}', location.hostname);
+    if (w && !w.closed) w.location.replace(url); else window.open(url, '_blank');
+  } catch (x) { if (w) w.close(); toast(x.message, true); }
+  b.disabled = false; b.classList.remove('busy');
+}
+function osCell(v) {
+  const t = osType(v.os), title = esc(v.os || 'Bilinmiyor');
+  return t === 'other' ? `<span title="${title}">${OS_OTHER}</span>`
+    : `<img class="os-ico" src="${STATIC}os-${t}.png" alt="${t === 'windows' ? 'Windows' : 'Linux'}" title="${title}" width="20" height="20">`;
+}
+function val(v, k) {
+  if (k === 'ostype') return osType(v.os);
+  if (k === 'iops') return (v.disk_read_iops ?? 0) + (v.disk_write_iops ?? 0);
+  if (k === 'net') return (v.net_rx_kbps ?? 0) + (v.net_tx_kbps ?? 0);
+  if (k === 'fav') return v.fav ? 1 : 0;
+  if (k === 'mon_rank') return v.mon && v.mon.n ? (v.mon.crit * 10000 + v.mon.warn * 100 + (v.mon.n - v.mon.ok)) : -1;
+  return v[k];
+}
+function monCell(v) {
+  const m = v.mon;
+  let badge = '';
+  if (m && m.n) {
+    badge = m.crit ? `<span class="badge b-crit" title="Kritik kontrol">${m.crit} kritik</span>`
+      : m.warn ? `<span class="badge b-warn">${m.warn} uyarı</span>`
+      : `<span class="badge ${m.ok === m.n ? 'b-ok' : 'b-off'}">${m.ok}/${m.n} normal</span>`;
+  }
+  return `<div class="btns" style="flex-wrap:nowrap;align-items:center">${badge}<a class="btn sm mon-btn" href="/vm/${encodeURIComponent(v.moid)}/monitor" title="Ping, servis, disk, CPU/RAM izleme">${MON_ICON}${m && m.n ? 'İzleme' : 'İzleme ekle'}</a></div>`;
+}
+function render() {
+  const q = $('q').value.trim().toLocaleLowerCase('tr');
+  const fv = $('fvc') ? $('fvc').value : '';
+  const fp = $('fpower').value, fh = $('fhost').value, fa = $('falarm').checked, ft = $('ftpl').checked;
+  try { localStorage.setItem('vmfilter', JSON.stringify({q: $('q').value, fpower: fp, fhost: fh, falarm: fa, ftpl: ft})); } catch (e) {}
+  let rows = VMS.filter(v => (!fv || String(v.vcid) === fv) && (ft || !v.template) && (!fp || v.power === fp) && (!fh || v.host_moid === fh) && (!fa || v.alarm)
+    && (!q || [v.name, v.ip, v.os, v.host].some(x => (x || '').toLocaleLowerCase('tr').includes(q))));
+  rows.sort((a, b) => {
+    let x = val(a, sortK), y = val(b, sortK);
+    if (x === null || x === undefined) return 1;
+    if (y === null || y === undefined) return -1;
+    return (typeof x === 'number' ? x - y : String(x).localeCompare(String(y), 'tr')) * sortDir;
+  });
+  $('cnt').textContent = `${rows.length} / ${VMS.length} VM`;
+  const on = v => v.power === 'poweredOn';
+  $('t').tBodies[0].innerHTML = rows.map(v => `<tr>
+    <td>${v.alarm ? `<span class="badge ${v.alarm === 2 ? 'b-crit' : 'b-warn'}" title="Aktif alarm">!</span> ` : ''}<a href="/vm/${encodeURIComponent(v.moid)}">${esc(v.name)}</a>${v.template ? ' <span class="badge">şablon</span>' : ''}${v.muted ? ' <span class="badge b-off" title="Bu VM için alarmlar kapalı">alarm kapalı</span>' : ''}</td>
+    <td class="c" data-x="${esc(v.os || '')}">${osCell(v)}</td>
+    ${GUAC ? `<td class="c">${conCell(v)}</td>` : ''}
+    <td>${on(v) ? '<span class="dot on"></span>Açık' : (v.power === 'suspended' ? '<span class="dot sus"></span>Askıda' : '<span class="dot"></span>Kapalı')}</td>
+    ${MULTI ? `<td>${esc(v.vc)}</td>` : ''}<td>${esc(v.host || '')}</td>
+    <td class="r">${v.cpu ?? '-'}</td><td class="r">${v.mem_mb ? fmt(v.mem_mb / 1024, 1) + ' GB' : '-'}</td>
+    <td class="r ${hot(v.cpu_pct, 80, 90)}">${fmt(v.cpu_pct)}</td>
+    <td class="r ${hot(v.ready_pct, 5, 10)}">${fmt(v.ready_pct, 2)}</td>
+    <td class="r ${hot(v.mem_pct, 80, 90)}">${fmt(v.mem_pct)}</td>
+    <td class="r ${v.balloon_mb > 0 ? 'hot-w' : ''}">${v.balloon_mb != null ? fmt(v.balloon_mb, 0) + ' MB' : '-'}</td>
+    <td class="r ${hot(v.disk_lat_ms, 20, 50)}">${v.disk_lat_ms != null ? fmt(v.disk_lat_ms, 0) + ' ms' : '-'}</td>
+    <td class="r">${on(v) && v.disk_read_iops != null ? fmt(val(v, 'iops'), 0) : '-'}</td>
+    <td class="r">${on(v) && v.net_rx_kbps != null ? fmt(val(v, 'net'), 0) : '-'}</td>
+    <td>${esc(v.ip || '')}</td>
+    <td class="c"><button type="button" class="fav-star${v.fav ? ' on' : ''}" data-fav="${esc(v.moid)}" title="${v.fav ? 'Favorilerden çıkar' : 'Favorilere ekle'}" aria-pressed="${v.fav}">${v.fav ? '★' : '☆'}</button></td>
+    <td>${monCell(v)}</td></tr>`).join('');
+}
+document.querySelectorAll('#t th.sort').forEach(th => th.onclick = () => {
+  const k = th.dataset.k;
+  sortDir = (sortK === k) ? -sortDir : (['name','host','ip','power','vc','ostype'].includes(k) ? 1 : -1);
+  sortK = k; render();
+});
+$('t').tBodies[0].addEventListener('click', async e => {
+  const cb = e.target.closest('[data-con]');
+  if (cb) return openConsole(cb);
+  const b = e.target.closest('[data-fav]');
+  if (!b) return;
+  const v = VMS.find(x => x.moid === b.dataset.fav);
+  if (!v) return;
+  const on = !v.fav;
+  b.disabled = true;
+  try {
+    await api(`/api/vms/${encodeURIComponent(v.moid)}/favorite`, {method: 'POST', body: {on}});
+    v.fav = on; render();
+    toast(on ? `${v.name} favorilere eklendi` : `${v.name} favorilerden çıkarıldı`);
+  } catch (x) { toast('Kaydedilemedi: ' + x.message, true); b.disabled = false; }
+});
+['q','fpower','fhost','falarm','ftpl','fvc'].forEach(id => $(id) && $(id).addEventListener('input', render));
+async function load() {
+  try { VMS = (await api('/api/vms')).vms; render(); } catch (e) { toast('VM listesi alınamadı: ' + e.message, true); }
+}
+load();
+setInterval(() => { if (!document.hidden) load(); }, 20000);
+</script>
+{% endblock %}

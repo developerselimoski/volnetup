@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Kullanıcılar{% endblock %}
+{% block content %}
+<div class="topline"><h1>Kullanıcılar</h1></div>
+<div class="card">
+  <p class="muted small" style="margin-top:0"><b>Yönetici:</b> her şey · <b>Operatör:</b> izleme + VM işlemleri (aç/kapat/snapshot) · <b>İzleyici:</b> sadece izleme</p>
+  <table>
+    <thead><tr><th>Kullanıcı</th><th>Rol</th><th>Durum</th><th>Son giriş</th><th>Şifre sıfırla</th><th></th></tr></thead>
+    <tbody>
+    {% for u in users %}
+      <tr>
+        <td>{{ u.username }}{% if u.id|string == current_user.id %} <span class="badge">siz</span>{% endif %}</td>
+        <td><form method="post" action="{{ url_for('user_update', uid=u.id) }}" style="display:flex;gap:6px">
+          <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="op" value="role">
+          <select name="role">{% for k, l in ROLES.items() %}<option value="{{ k }}" {{ 'selected' if k==u.role }}>{{ l }}</option>{% endfor %}</select>
+          <button class="btn sm">Kaydet</button></form></td>
+        <td>{% if u.active %}<span class="badge b-ok">aktif</span>{% else %}<span class="badge b-off">pasif</span>{% endif %}</td>
+        <td>{{ u.last_login|local }}</td>
+        <td><form method="post" action="{{ url_for('user_update', uid=u.id) }}" style="display:flex;gap:6px">
+          <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="op" value="password">
+          <input type="password" name="password" placeholder="Yeni şifre" autocomplete="new-password" style="width:140px">
+          <button class="btn sm">Değiştir</button></form></td>
+        <td><div class="btns">
+          <form method="post" action="{{ url_for('user_update', uid=u.id) }}"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="op" value="toggle">
+            <button class="btn sm">{{ 'Pasif yap' if u.active else 'Aktif yap' }}</button></form>
+          <form method="post" action="{{ url_for('user_update', uid=u.id) }}" data-confirm="{{ u.username }} silinsin mi?"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="op" value="delete">
+            <button class="btn sm d">Sil</button></form></div></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+<div class="card">
+  <h2>Yeni kullanıcı</h2>
+  <form method="post">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <div class="form-row">
+      <div><label>Kullanıcı adı</label><input name="username" required autocomplete="off"></div>
+      <div><label>Şifre (en az 8 karakter)</label><input name="password" type="password" required autocomplete="new-password"></div>
+      <div><label>Rol</label><select name="role">{% for k, l in ROLES.items() %}<option value="{{ k }}" {{ 'selected' if k=='viewer' }}>{{ l }}</option>{% endfor %}</select></div>
+    </div>
+    <button class="btn p">Ekle</button>
+  </form>
+</div>
+{% endblock %}

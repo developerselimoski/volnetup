@@ -1,0 +1,400 @@
+{% extends "base.html" %}
+{% block title %}İzleme · {{ vm.name }}{% endblock %}
+{% block content %}
+{% set admin = current_user.can('admin') %}
+{% set oper = current_user.can('operator') %}
+<style>
+  .mstat{display:flex;gap:8px;flex-wrap:wrap}
+  .strip{display:flex;gap:1px;height:18px;align-items:stretch;width:170px;background:var(--soft);border-radius:3px;overflow:hidden}
+  .strip i{flex:1;min-width:1px}
+  .s-ok{background:#2fa565}.s-warn{background:#e0a020}.s-crit{background:#d43f3a}.s-unknown,.s-pending{background:#b9c0cc}
+  .tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:12px;flex-wrap:wrap}
+  .tabs button{border:0;background:none;padding:8px 12px;cursor:pointer;font:inherit;color:var(--muted);border-bottom:2px solid transparent}
+  .tabs button.on{color:var(--accent);border-bottom-color:var(--accent);font-weight:600}
+  .rolegrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+  .role{border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+  .role.det{border-color:var(--accent);background:var(--info-bg)}
+  .role h4{margin:0 0 8px;font-size:14px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+  .role .rt{display:flex;align-items:center;gap:10px}
+  .rimg{height:38px;min-width:38px;padding:4px;border-radius:9px;background:#fff;border:1px solid var(--line);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
+  .rimg img{max-height:28px;max-width:72px;object-fit:contain;display:block}
+  .ri{width:34px;height:34px;border-radius:9px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
+  .ri svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  .ri-blue{background:#e8f0fd;color:#2f6fdf}.ri-violet{background:#f1eafd;color:#7c4dcc}.ri-teal{background:#e3f5f3;color:#0f8a7e}
+  .ri-orange{background:#fdeee3;color:#d9630f}.ri-red{background:#fbe3e2;color:#c9302c}.ri-amber{background:#fdf3d8;color:#b7830a}
+  .ri-green{background:#e3f5ea;color:#1e8e4e}.ri-gray{background:#eceff3;color:#4a5568}
+  :root[data-theme=dark] .ri-blue{background:#172a48;color:#7aa7f5}:root[data-theme=dark] .ri-violet{background:#2a1f45;color:#b18cf0}
+  :root[data-theme=dark] .ri-teal{background:#123532;color:#4fd1c0}:root[data-theme=dark] .ri-orange{background:#3b2414;color:#f2a25e}
+  :root[data-theme=dark] .ri-red{background:#3d1b1c;color:#f06a65}:root[data-theme=dark] .ri-amber{background:#3a2e10;color:#f1c75b}
+  :root[data-theme=dark] .ri-green{background:#163526;color:#3cc47c}:root[data-theme=dark] .ri-gray{background:#243041;color:#aab4c3}
+  .role label.check{margin:3px 0;font-size:13px}
+  .role .sub{color:var(--muted);font-size:12px;margin:6px 0 2px}
+  .hint{background:var(--soft);border:1px solid var(--line);border-radius:6px;padding:8px 12px;font-size:12px;color:var(--muted);margin-top:10px}
+  .hint code{background:var(--chip);padding:0 4px;border-radius:3px}
+  .svc-list{max-height:420px;overflow:auto;border:1px solid var(--line);border-radius:6px}
+  .thr input{width:58px;padding:3px 6px}
+  .sticky-add{position:sticky;bottom:0;background:var(--panel);padding:10px 0 2px;border-top:1px solid var(--line);margin-top:12px;display:flex;gap:10px;align-items:center}
+</style>
+
+<div class="topline">
+  <a href="{{ url_for('vm_page', moid=vm.moid) }}" class="btn sm">← VM sayfası</a>
+  <h1>İzleme: {{ vm.name }}</h1>
+  <span class="mstat" id="summary"></span>
+  <span class="spacer"></span>
+  {% if oper %}<button class="btn" id="runNow">Şimdi kontrol et</button>{% endif %}
+</div>
+<p class="muted small" id="meta" style="margin:-6px 0 14px">Yükleniyor...</p>
+<div class="alertbar" id="lastErr" style="display:none"></div>
+
+<div class="card">
+  <div class="topline" style="margin-bottom:10px"><h2 style="margin:0">Bağlantı</h2><span class="spacer"></span>
+    <label class="check"><input type="checkbox" id="c_enabled" {{ '' if admin else 'disabled' }}> Bu VM'i izle</label></div>
+  <div class="form-row">
+    <div><label>İşletim sistemi</label><select id="c_os" {{ '' if admin else 'disabled' }}><option value="windows">Windows</option><option value="linux">Linux</option></select></div>
+    <div><label>VM içine bağlantı yöntemi</label><select id="c_method" {{ '' if admin else 'disabled' }}></select></div>
+    <div><label>Kimlik bilgisi {% if admin %}<a href="{{ url_for('settings_page') }}#kimlik" class="small">(yeni ekle)</a>{% endif %}</label><select id="c_cred" {{ '' if admin else 'disabled' }}></select></div>
+    <div><label>Adres (boşsa VM'in IP'si)</label><input id="c_addr" {{ '' if admin else 'disabled' }}></div>
+    <div><label>Port (boşsa varsayılan)</label><input id="c_port" {{ '' if admin else 'disabled' }}></div>
+  </div>
+  <div class="btns" style="align-items:center">
+    <label class="check" id="c_https_l"><input type="checkbox" id="c_https" {{ '' if admin else 'disabled' }}> HTTPS (5986)</label>
+    <span class="spacer"></span>
+    {% if admin %}<button class="btn" id="wrmBtn" style="display:none">WinRM'i uzaktan etkinleştir</button>{% endif %}
+    {% if oper %}<button class="btn" id="testBtn">Bağlantıyı test et ve servisleri getir</button>{% endif %}
+    {% if admin %}<button class="btn p" id="saveCfg">Bağlantı ayarlarını kaydet</button>{% endif %}
+  </div>
+  <div class="hint" id="hint"></div>
+  <div id="testRes" style="margin-top:10px"></div>
+</div>
+
+<div class="card">
+  <div class="topline" style="margin-bottom:10px"><h2 style="margin:0">Kontroller</h2><span class="spacer"></span>
+    <span class="muted small" id="intv"></span></div>
+  <div style="overflow:auto">
+  <table>
+    <thead><tr><th>Durum</th><th>Kontrol</th><th>Sonuç</th><th>Eşik (uyarı / kritik)</th><th>Son 24 saat</th><th>Son kontrol</th><th>Aktif</th>{% if admin %}<th></th>{% endif %}</tr></thead>
+    <tbody id="checks"><tr><td colspan="8" class="muted">Yükleniyor...</td></tr></tbody>
+  </table>
+  </div>
+</div>
+
+{% if admin %}
+<div class="card" id="addCard">
+  <h2>Kontrol ekle</h2>
+  <div class="tabs" id="tabs">
+    <button data-t="roles" class="on">Önerilen (sunucu türüne göre)</button>
+    <button data-t="svcs">Tüm servisler</button>
+    <button data-t="disks">Diskler</button>
+    <button data-t="basic">Ping / port / CPU / RAM</button>
+  </div>
+  <div data-p="roles">
+    <p class="muted small" style="margin-top:0" id="rolesNote"></p>
+    <div class="rolegrid" id="roles"></div>
+  </div>
+  <div data-p="svcs" style="display:none">
+    <p class="muted small" id="svcNote" style="margin-top:0">Servis listesini görmek için önce yukarıdan <b>Bağlantıyı test et ve servisleri getir</b>'e basın.</p>
+    <div class="btns" style="margin-bottom:8px"><input id="svcQ" placeholder="Servis ara..." style="width:260px">
+      <label class="check"><input type="checkbox" id="svcRun" checked> Sadece çalışanlar</label></div>
+    <div class="svc-list"><table><thead><tr><th style="width:40px"></th><th>Servis</th><th>Görünen ad</th><th>Durum</th><th>Başlangıç</th></tr></thead><tbody id="svcRows"></tbody></table></div>
+  </div>
+  <div data-p="disks" style="display:none">
+    <div class="btns" style="margin-bottom:10px;align-items:end">
+      <label class="check"><input type="checkbox" class="pick" data-k="disk|*"> <b>Tüm diskler</b> (tek kontrol; en dolu disk değerlendirilir)</label>
+      <span class="thr">Uyarı % <input id="dW" value="85"> Kritik % <input id="dC" value="95"></span>
+    </div>
+    <div id="diskRows" class="muted small">Disk listesini görmek için bağlantı testini çalıştırın. Testi yapmadan "Tüm diskler"i ekleyebilirsiniz.</div>
+  </div>
+  <div data-p="basic" style="display:none">
+    <label class="check"><input type="checkbox" class="pick" data-k="ping|"> <b>Ping</b> — VM ağdan cevap veriyor mu (kimlik bilgisi gerekmez)</label>
+    <label class="check"><input type="checkbox" class="pick" data-k="cpu|"> <b>CPU (işletim sistemi içi)</b> — <span class="thr">uyarı % <input id="cW" value="90"> kritik % <input id="cC" value="98"></span></label>
+    <label class="check"><input type="checkbox" class="pick" data-k="mem|"> <b>RAM (işletim sistemi içi)</b> — <span class="thr">uyarı % <input id="mW" value="90"> kritik % <input id="mC" value="97"></span></label>
+    <div class="btns" style="margin-top:10px;align-items:center"><b>TCP port:</b> <input id="tcpPort" placeholder="örn. 1433" style="width:110px">
+      <button type="button" class="btn sm" id="tcpAdd">Listeye ekle</button><span class="muted small">Port açık değilse kritik alarm verir (kimlik bilgisi gerekmez).</span></div>
+    <div id="tcpList" class="btns" style="margin-top:8px"></div>
+  </div>
+  <div class="sticky-add"><button class="btn p" id="addBtn" disabled>Seçilenleri ekle</button><span class="muted small" id="addNote">Seçim yapın.</span></div>
+</div>
+{% endif %}
+
+<div class="modal-bg" id="wrmModal"><div class="modal" style="width:560px">
+  <h2>WinRM'i uzaktan etkinleştir</h2>
+  <p class="small" style="margin-top:-4px">Komut vCenter → VMware Tools üzerinden <b>{{ vm.name }}</b> içinde çalıştırılır; VM'e ağdan erişim gerekmez. Yapılacaklar:</p>
+  <ul class="small" style="margin:0 0 10px 18px;padding:0">
+    <li><code>Enable-PSRemoting</code> (ağ profili Public olsa bile)</li>
+    <li>WinRM servisi otomatik başlatmaya alınır</li>
+    <li>Windows Firewall'da 5985 portu <b>sadece aşağıdaki adrese</b> açılır ("VMMON WinRM (5985)" kuralı)</li>
+    <li>Windows'un varsayılan WinRM kuralları önceden kapalıysa kapalı kalır, açıksa dokunulmaz</li>
+  </ul>
+  <div class="row"><label>Kimlik bilgisi (VM'de yerel yönetici olmalı)</label><select id="w_cred" style="width:100%"></select></div>
+  <div class="row"><label>5985 portunun açılacağı adres (VMMON sunucusu)</label><input type="text" id="w_ip">
+    <div class="muted small" style="margin-top:3px">VM'e giden trafik bir firewall'da NAT'lanıyorsa buraya NAT adresini yazın.</div></div>
+  <div class="row"><label class="check"><input type="checkbox" id="w_set" checked> Başarılı olursa bağlantı yöntemini WinRM olarak kaydet</label></div>
+  <div id="w_res"></div>
+  <div class="btns" style="justify-content:flex-end;margin-top:12px">
+    <button type="button" class="btn" id="w_cancel">Kapat</button>
+    <button type="button" class="btn p" id="w_ok">Etkinleştir</button>
+  </div>
+</div></div>
+{% endblock %}
+{% block scripts %}
+<script>
+const MOID = {{ vm.moid|tojson }}, ADMIN = {{ 'true' if current_user.can('admin') else 'false' }}, OPER = {{ 'true' if current_user.can('operator') else 'false' }};
+const LBL = {{ CHECK_LABELS|tojson }};
+const $ = id => document.getElementById(id);
+const ST = {ok: ['b-ok', 'Normal'], warn: ['b-warn', 'Uyarı'], crit: ['b-crit', 'Kritik'], unknown: ['b-off', 'Bilinmiyor'], pending: ['', 'Bekliyor']};
+const METHODS = {
+  windows: [['none', 'Yok (sadece ping / port)'], ['winrm', 'WinRM'], ['vmtools', 'VMware Tools']],
+  linux: [['none', 'Yok (sadece ping / port)'], ['ssh', 'SSH'], ['vmtools', 'VMware Tools']],
+};
+const HINTS = {
+  none: 'VM içine bağlanılmaz. Sadece ping ve TCP port kontrolleri çalışır; servis, disk, CPU ve RAM kontrolleri "Bilinmiyor" kalır.',
+  winrm: 'Panel VM\'e WinRM (5985, HTTPS seçilirse 5986) ile NTLM kimlik doğrulamasıyla bağlanır. VM\'de WinRM açık olmalı (<code>Enable-PSRemoting -Force</code> ya da GPO) ve Ubuntu sunucusundan bu porta erişim olmalı. Kullanıcı <code>DOMAIN\\user</code> biçiminde olmalı.',
+  vmtools: 'Komutlar vCenter → VMware Tools üzerinden VM içinde çalıştırılır; VM\'e ağ erişimi gerekmez. VMware Tools çalışıyor olmalı, vCenter kullanıcısında "Guest operations" yetkisi olmalı ve Ubuntu sunucusu ESXi host\'una 443 portundan erişebilmeli. Kontrol başına birkaç saniye sürer.',
+  ssh: 'Panel VM\'e SSH (22) ile bağlanır ve <code>systemctl</code>, <code>df</code>, <code>/proc</code> ile bilgileri okur; root yetkisi gerekmez. Kimlik bilgisi parola veya SSH anahtarı olabilir.',
+};
+let D = null, DISC = null;
+const picks = new Map();
+
+function fmtAgo(ms) {
+  if (!ms) return '-';
+  const s = Math.round((Date.now() - ms) / 1000);
+  return s < 60 ? `${s} sn önce` : s < 3600 ? `${Math.round(s / 60)} dk önce` : fmtFull(ms);
+}
+function title(c) {
+  if (c.type === 'service') return `Servis: <b>${esc(c.target)}</b>`;
+  if (c.type === 'tcp') return `TCP port <b>${esc(c.target)}</b>`;
+  if (c.type === 'disk') return `Disk doluluk: <b>${c.target === '*' ? 'tüm diskler' : esc(c.target)}</b>`;
+  return `<b>${esc(LBL[c.type])}</b>`;
+}
+function strip(h) {
+  if (!h.length) return '<span class="muted small">-</span>';
+  const last = h.slice(-96);
+  return `<div class="strip" title="Son ${last.length} kontrol">${last.map(x => `<i class="s-${x[1]}" title="${fmtFull(x[0])}: ${ST[x[1]] ? ST[x[1]][1] : x[1]}${x[2] !== null ? ' · ' + fmt(x[2], 1) : ''}"></i>`).join('')}</div>`;
+}
+
+async function load() {
+  try { D = await api(`/api/vm/${encodeURIComponent(MOID)}/monitor`); } catch (e) { toast(e.message, true); return; }
+  const c = D.config;
+  $('c_enabled').checked = !!c.enabled;
+  $('c_os').value = c.os_type; fillMethod(c.method); fillCred(c.credential_id);
+  $('c_addr').value = c.address || ''; $('c_addr').placeholder = D.vm_ip || 'IP bilinmiyor';
+  $('c_port').value = c.port || ''; $('c_https').checked = !!c.use_https; syncMethod();
+  const n = {ok: 0, warn: 0, crit: 0, unknown: 0};
+  D.checks.filter(x => x.enabled).forEach(x => n[x.status === 'pending' ? 'unknown' : x.status]++);
+  $('summary').innerHTML = D.checks.length ? ['ok', 'warn', 'crit', 'unknown'].filter(k => n[k]).map(k => `<span class="badge ${ST[k][0]}">${n[k]} ${ST[k][1]}</span>`).join('') : '';
+  const i = D.info || {};
+  $('meta').textContent = [D.last_run ? `Son kontrol: ${fmtAgo(D.last_run)}` : 'Henüz kontrol yapılmadı',
+    i.hostname ? `Bilgisayar adı: ${i.hostname}` : '', i.os || '', i.uptime_s ? `Çalışma süresi: ${Math.floor(i.uptime_s / 86400)} gün ${Math.floor(i.uptime_s % 86400 / 3600)} saat` : '',
+    `VMware Tools: ${D.tools === 'guestToolsRunning' ? 'çalışıyor' : 'çalışmıyor'}`].filter(Boolean).join(' · ');
+  $('lastErr').style.display = D.last_error ? '' : 'none';
+  $('lastErr').textContent = D.last_error ? 'Son kontrolde hata: ' + D.last_error : '';
+  $('intv').textContent = `Kontroller ${D.interval} dakikada bir çalışır (Ayarlar'dan değiştirilebilir).`;
+  renderChecks();
+  if (ADMIN && !DISC) renderRoles(D.roles, false);
+}
+
+function renderChecks() {
+  $('checks').innerHTML = D.checks.length ? D.checks.map(c => {
+    const st = ST[c.status] || ['', c.status];
+    const thr = ['disk', 'cpu', 'mem'].includes(c.type)
+      ? (ADMIN ? `<span class="thr"><input data-w="${c.id}" value="${c.warn ?? ''}"> / <input data-c="${c.id}" value="${c.crit ?? ''}"> %</span>` : `${fmt(c.warn, 0)} / ${fmt(c.crit, 0)} %`)
+      : '<span class="muted small">-</span>';
+    return `<tr class="${c.enabled ? '' : 'muted'}">
+      <td><span class="badge ${st[0]}">${st[1]}</span></td>
+      <td>${title(c)}</td>
+      <td class="wrap small" style="max-width:420px">${esc(c.message || '')}</td>
+      <td>${thr}</td><td>${strip(c.history)}</td>
+      <td class="small">${fmtAgo(c.last_run)}</td>
+      <td><input type="checkbox" data-en="${c.id}" ${c.enabled ? 'checked' : ''} ${ADMIN ? '' : 'disabled'}></td>
+      ${ADMIN ? `<td><div class="btns" style="flex-wrap:nowrap"><button class="btn sm" data-save="${c.id}">Kaydet</button><button class="btn sm d" data-del="${c.id}">Sil</button></div></td>` : ''}
+    </tr>`;
+  }).join('') : '<tr><td colspan="8" class="muted">Henüz kontrol yok. Aşağıdaki "Kontrol ekle" bölümünden ekleyin.</td></tr>';
+  document.querySelectorAll('[data-save]').forEach(b => b.onclick = () => saveCheck(b.dataset.save));
+  document.querySelectorAll('[data-en]').forEach(b => b.onchange = () => saveCheck(b.dataset.en));
+  document.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
+    if (!confirm('Bu kontrol ve geçmişi silinsin mi?')) return;
+    try { await api(`/api/vm/${encodeURIComponent(MOID)}/checks/${b.dataset.del}/delete`, {method: 'POST'}); toast('Kontrol silindi'); load(); }
+    catch (e) { toast(e.message, true); }
+  });
+}
+async function saveCheck(id) {
+  const q = s => document.querySelector(s);
+  const body = {enabled: q(`[data-en="${id}"]`).checked, warn: q(`[data-w="${id}"]`)?.value ?? null, crit: q(`[data-c="${id}"]`)?.value ?? null};
+  try { await api(`/api/vm/${encodeURIComponent(MOID)}/checks/${id}`, {method: 'POST', body}); toast('Kaydedildi; bir sonraki kontrolde uygulanır'); load(); }
+  catch (e) { toast(e.message, true); }
+}
+
+function fillMethod(sel) {
+  const os = $('c_os').value;
+  $('c_method').innerHTML = METHODS[os].map(([k, l]) => `<option value="${k}">${l}</option>`).join('');
+  $('c_method').value = METHODS[os].some(m => m[0] === sel) ? sel : 'none';
+}
+function fillCred(sel) {
+  const os = $('c_os').value;
+  const list = D.credentials.filter(c => c.kind === os);
+  $('c_cred').innerHTML = '<option value="">— seçin —</option>' + list.map(c => `<option value="${c.id}">${esc(c.name)} (${esc(c.username)})</option>`).join('');
+  $('c_cred').value = sel && list.some(c => c.id == sel) ? sel : '';
+}
+function syncMethod() {
+  const m = $('c_method').value;
+  if ($('wrmBtn')) $('wrmBtn').style.display = $('c_os').value === 'windows' ? '' : 'none';
+  $('c_https_l').style.display = m === 'winrm' ? '' : 'none';
+  $('c_port').placeholder = {winrm: $('c_https').checked ? '5986' : '5985', ssh: '22'}[m] || '-';
+  $('c_port').disabled = !ADMIN || !['winrm', 'ssh'].includes(m);
+  $('c_cred').disabled = !ADMIN || m === 'none';
+  $('hint').innerHTML = HINTS[m];
+}
+$('c_os').onchange = () => { fillMethod($('c_method').value); fillCred(null); syncMethod(); DISC = null; if (ADMIN) renderRoles([], false, true); };
+$('c_method').onchange = syncMethod; $('c_https').onchange = syncMethod;
+
+function cfgBody() {
+  return {enabled: $('c_enabled').checked, os_type: $('c_os').value, method: $('c_method').value,
+    credential_id: $('c_cred').value || null, address: $('c_addr').value, port: $('c_port').value, use_https: $('c_https').checked};
+}
+if ($('saveCfg')) $('saveCfg').onclick = async () => {
+  try { await api(`/api/vm/${encodeURIComponent(MOID)}/monitor/config`, {method: 'POST', body: cfgBody()}); toast('Bağlantı ayarları kaydedildi'); load(); }
+  catch (e) { toast(e.message, true); }
+};
+if ($('runNow')) $('runNow').onclick = async () => {
+  try { await api(`/api/vm/${encodeURIComponent(MOID)}/monitor/run`, {method: 'POST'}); toast('Kontrol sıraya alındı; sonuçlar birkaç saniye içinde gelir'); setTimeout(load, 8000); setTimeout(load, 20000); }
+  catch (e) { toast(e.message, true); }
+};
+if ($('testBtn')) $('testBtn').onclick = async () => {
+  const b = $('testBtn'); b.disabled = true; b.textContent = 'Bağlanılıyor...';
+  $('testRes').innerHTML = '';
+  try {
+    DISC = await api(`/api/vm/${encodeURIComponent(MOID)}/monitor/discover`, {method: 'POST', body: cfgBody()});
+    const p = DISC.perf || {};
+    $('testRes').innerHTML = `<div class="flash ok" style="margin:0">Bağlantı başarılı: <b>${esc(DISC.hostname || '')}</b> · ${esc(DISC.os || '')} ·
+      ${DISC.services.length} servis, ${DISC.disks.length} disk · CPU %${fmt(p.cpu)} · RAM %${fmt(p.mem_pct)}.
+      ${ADMIN ? 'Bağlantı ayarlarını kaydetmeyi unutmayın.' : ''}</div>`;
+    if (ADMIN) { renderRoles(DISC.roles, true); renderSvcs(); renderDisks(); }
+  } catch (e) {
+    $('testRes').innerHTML = `<div class="flash error" style="margin:0">${esc(e.message)}</div>`;
+  } finally { b.disabled = false; b.textContent = 'Bağlantıyı test et ve servisleri getir'; }
+};
+
+if ($('wrmBtn')) {
+  $('wrmBtn').onclick = () => {
+    const list = D.credentials.filter(c => c.kind === 'windows');
+    $('w_cred').innerHTML = list.length ? list.map(c => `<option value="${c.id}">${esc(c.name)} (${esc(c.username)})</option>`).join('')
+      : '<option value="">Önce Ayarlar\'dan Windows kimlik bilgisi ekleyin</option>';
+    if ($('c_cred').value && list.some(c => c.id == $('c_cred').value)) $('w_cred').value = $('c_cred').value;
+    $('w_ip').value = D.source_ip || '';
+    $('w_res').innerHTML = ''; $('w_ok').disabled = !list.length;
+    $('wrmModal').classList.add('show');
+  };
+  $('w_cancel').onclick = () => $('wrmModal').classList.remove('show');
+  $('w_ok').onclick = async () => {
+    const b = $('w_ok'); b.disabled = true; b.textContent = 'Çalıştırılıyor (30-60 sn)...';
+    $('w_res').innerHTML = '';
+    try {
+      const r = await api(`/api/vm/${encodeURIComponent(MOID)}/monitor/enable-winrm`, {method: 'POST',
+        body: {credential_id: $('w_cred').value, allow_ip: $('w_ip').value.trim(), set_method: $('w_set').checked}});
+      const steps = '<ul class="small" style="margin:6px 0 0 18px;padding:0">' + r.steps.map(x => `<li>${esc(x)}</li>`).join('') + '</ul>';
+      $('w_res').innerHTML = r.test
+        ? `<div class="flash ok" style="margin:0"><b>WinRM etkin ve panelden bağlantı başarılı.</b>${r.switched ? ' Bağlantı yöntemi WinRM olarak kaydedildi.' : ''}${steps}</div>`
+        : `<div class="flash error" style="margin:0"><b>WinRM VM içinde etkinleştirildi ama panelden bağlanılamadı:</b> ${esc(r.test_error || '')}<br>
+           Adres doğru mu, arada bir firewall 5985'i engelliyor mu, trafik NAT'lanıyor mu kontrol edin.${steps}</div>`;
+      load();
+    } catch (e) {
+      $('w_res').innerHTML = `<div class="flash error" style="margin:0">${esc(e.message)}</div>`;
+    } finally { b.disabled = false; b.textContent = 'Etkinleştir'; }
+  };
+}
+
+function keyOf(t, target) { return `${t}|${target}`; }
+function setPick(k, on, extra) {
+  const [type, target] = k.split('|');
+  if (on) picks.set(k, Object.assign({type, target}, extra || {})); else picks.delete(k);
+  document.querySelectorAll(`.pick[data-k="${CSS.escape(k)}"]`).forEach(x => x.checked = on);
+  const existing = new Set(D.checks.map(c => keyOf(c.type, c.target)));
+  const n = [...picks.keys()].filter(x => !existing.has(x)).length;
+  $('addBtn').disabled = !n;
+  $('addNote').textContent = n ? `${n} yeni kontrol eklenecek.` : (picks.size ? 'Seçilenlerin hepsi zaten ekli.' : 'Seçim yapın.');
+}
+function pickBox(k, label, present) {
+  const exists = D.checks.some(c => keyOf(c.type, c.target) === k);
+  return `<label class="check"><input type="checkbox" class="pick" data-k="${esc(k)}" ${picks.has(k) || exists ? 'checked' : ''} ${exists ? 'disabled' : ''}>
+    ${label}${exists ? ' <span class="badge">ekli</span>' : ''}${present === false ? ' <span class="badge b-off">yok</span>' : ''}</label>`;
+}
+function bindPicks(root) {
+  root.querySelectorAll('.pick').forEach(x => x.onchange = () => setPick(x.dataset.k, x.checked));
+}
+const ROLE_ICON = {"win_base": ["blue", "<rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"2\"/><path d=\"M3 9h18M7 6.5h.01M10 6.5h.01\"/>"], "dc": ["violet", "<rect x=\"9\" y=\"3\" width=\"6\" height=\"5\" rx=\"1\"/><rect x=\"3\" y=\"16\" width=\"6\" height=\"5\" rx=\"1\"/><rect x=\"15\" y=\"16\" width=\"6\" height=\"5\" rx=\"1\"/><path d=\"M12 8v4M6 16v-4h12v4\"/>"], "dns": ["teal", "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18\"/>"], "dhcp": ["orange", "<rect x=\"9\" y=\"2\" width=\"6\" height=\"5\" rx=\"1\"/><rect x=\"2\" y=\"17\" width=\"6\" height=\"5\" rx=\"1\"/><rect x=\"16\" y=\"17\" width=\"6\" height=\"5\" rx=\"1\"/><rect x=\"9\" y=\"17\" width=\"6\" height=\"5\" rx=\"1\"/><path d=\"M12 7v10M5 17v-3h14v3\"/>"], "sql": ["red", "<ellipse cx=\"12\" cy=\"5\" rx=\"8\" ry=\"3\"/><path d=\"M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5\"/><path d=\"M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3\"/>"], "file": ["amber", "<path d=\"M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z\"/><path d=\"M3 10h18\"/>"], "iis": ["blue", "<rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"2\"/><path d=\"M3 9h18M10 13l-2 2 2 2M14 13l2 2-2 2\"/>"], "rds": ["teal", "<rect x=\"2\" y=\"4\" width=\"15\" height=\"11\" rx=\"2\"/><path d=\"M6 19h7M9.5 15v4\"/><path d=\"M15 12l6-6M17 6h4v4\"/>"], "print": ["gray", "<path d=\"M6 9V3h12v6\"/><rect x=\"3\" y=\"9\" width=\"18\" height=\"8\" rx=\"2\"/><path d=\"M6 14h12v7H6z\"/>"], "veeam": ["green", "<path d=\"M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z\"/><path d=\"M9 12a3 3 0 1 0 1-2.2M9 8v2h2\"/>"], "lx_base": ["gray", "<rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"2\"/><path d=\"M7 9l3 3-3 3M12 15h5\"/>"], "lx_web": ["blue", "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18\"/>"], "lx_docker": ["teal", "<path d=\"M12 3l8 4.5v9L12 21l-8-4.5v-9z\"/><path d=\"M12 12l8-4.5M12 12v9M12 12L4 7.5\"/>"], "lx_db": ["red", "<ellipse cx=\"12\" cy=\"5\" rx=\"8\" ry=\"3\"/><path d=\"M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5\"/><path d=\"M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3\"/>"], "lx_mail": ["amber", "<rect x=\"3\" y=\"5\" width=\"18\" height=\"14\" rx=\"2\"/><path d=\"M3 7l9 6 9-6\"/>"]};
+const ROLE_IMG = ['dc', 'dns', 'file', 'iis', 'lx_base', 'print', 'rds', 'sql', 'veeam', 'win_base'];
+function roleIcon(k) {
+  if (ROLE_IMG.includes(k)) return `<span class="rimg"><img src="/static/roles/${k}.png?v=1" alt=""></span>`;
+  const [c, p] = ROLE_ICON[k] || ['gray', '<circle cx="12" cy="12" r="8"/>'];
+  return `<span class="ri ri-${c}"><svg viewBox="0 0 24 24">${p}</svg></span>`;
+}
+function renderRoles(list, discovered, osChanged) {
+  if (osChanged) { list = []; }
+  $('rolesNote').innerHTML = discovered
+    ? 'VM\'de bulunan servislere göre algılanan roller üstte ve mavi çerçeveli. Sadece VM\'de var olan servisler listelenir.'
+    : (osChanged ? 'İşletim sistemini değiştirdiniz; önerileri görmek için bağlantı ayarlarını kaydedin veya bağlantıyı test edin.'
+      : 'Bunlar genel öneriler. Bağlantıyı test ederseniz VM\'de gerçekten çalışan servislere göre roller otomatik algılanır.');
+  $('roles').innerHTML = list.map(r => `<div class="role ${r.detected ? 'det' : ''}">
+    <h4><span class="rt">${roleIcon(r.key)}<span>${esc(r.label)}</span></span>${r.detected ? '<span class="badge b-ok">algılandı</span>' : ''}
+      <button type="button" class="btn sm" style="white-space:nowrap" data-all="${esc(r.key)}">Tümünü seç</button></h4>
+    ${r.services.length ? '<div class="sub">Servisler</div>' + r.services.map(s => pickBox(keyOf('service', s.name), `<code>${esc(s.name)}</code> <span class="muted small">${esc(s.label)}</span>`)).join('') : ''}
+    ${r.ports.length ? '<div class="sub">Portlar</div>' + r.ports.map(p => pickBox(keyOf('tcp', String(p.port)), `TCP ${p.port} <span class="muted small">${esc(p.label)}</span>`)).join('') : ''}
+    ${r.checks.length ? '<div class="sub">Diğer</div>' + r.checks.map(t => pickBox(keyOf(t, t === 'disk' ? '*' : ''), esc(t === 'disk' ? 'Disk doluluk (tüm diskler)' : LBL[t]))).join('') : ''}
+    ${discovered && !r.services.length && !r.ports.length ? '<span class="muted small">Bu role ait servis bulunamadı.</span>' : ''}
+  </div>`).join('');
+  bindPicks($('roles'));
+  $('roles').querySelectorAll('[data-all]').forEach(b => b.onclick = () =>
+    b.closest('.role').querySelectorAll('.pick:not(:disabled)').forEach(x => setPick(x.dataset.k, true)));
+}
+function renderSvcs() {
+  if (!DISC) return;
+  $('svcNote').textContent = `${DISC.services.length} servis bulundu. Eklemek istediklerinizi işaretleyin.`;
+  const q = $('svcQ').value.trim().toLocaleLowerCase('tr'), run = $('svcRun').checked;
+  const rows = DISC.services.filter(s => (!run || s.status === 'running') && (!q || (s.name + ' ' + s.display).toLocaleLowerCase('tr').includes(q)));
+  $('svcRows').innerHTML = rows.map(s => {
+    const k = keyOf('service', s.name), exists = D.checks.some(c => keyOf(c.type, c.target) === k);
+    return `<tr><td><input type="checkbox" class="pick" data-k="${esc(k)}" ${picks.has(k) || exists ? 'checked' : ''} ${exists ? 'disabled' : ''}></td>
+      <td><code>${esc(s.name)}</code>${exists ? ' <span class="badge">ekli</span>' : ''}</td><td class="wrap">${esc(s.display)}</td>
+      <td><span class="badge ${s.status === 'running' ? 'b-ok' : (s.status === 'failed' ? 'b-crit' : 'b-off')}">${esc(s.status)}</span></td><td class="small muted">${esc(s.start)}</td></tr>`;
+  }).join('') || '<tr><td colspan="5" class="muted">Eşleşen servis yok.</td></tr>';
+  bindPicks($('svcRows'));
+}
+$('svcQ') && ($('svcQ').oninput = renderSvcs);
+$('svcRun') && ($('svcRun').onchange = renderSvcs);
+function renderDisks() {
+  if (!DISC) return;
+  $('diskRows').classList.remove('muted', 'small');
+  $('diskRows').innerHTML = '<div class="sub muted small" style="margin-bottom:4px">veya tek tek:</div>' + DISC.disks.map(d =>
+    pickBox(keyOf('disk', d.name), `<b>${esc(d.name)}</b> ${esc(d.label || '')} — %${fmt(d.used_pct)} dolu, boş ${fmt(d.free / 1073741824)} / ${fmt(d.size / 1073741824)} GB`)).join('<br>');
+  bindPicks($('diskRows'));
+}
+if ($('tabs')) {
+  $('tabs').querySelectorAll('button').forEach(b => b.onclick = () => {
+    $('tabs').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+    document.querySelectorAll('[data-p]').forEach(p => p.style.display = p.dataset.p === b.dataset.t ? '' : 'none');
+  });
+  bindPicks($('addCard'));
+  $('tcpAdd').onclick = () => {
+    const p = $('tcpPort').value.trim();
+    if (!/^\d+$/.test(p) || +p < 1 || +p > 65535) { toast('Geçerli bir port girin', true); return; }
+    const k = keyOf('tcp', p);
+    $('tcpList').insertAdjacentHTML('beforeend', pickBox(k, `TCP ${p}`));
+    setPick(k, true); bindPicks($('tcpList')); $('tcpPort').value = '';
+  };
+  $('addBtn').onclick = async () => {
+    const existing = new Set(D.checks.map(c => keyOf(c.type, c.target)));
+    const thr = {disk: [$('dW').value, $('dC').value], cpu: [$('cW').value, $('cC').value], mem: [$('mW').value, $('mC').value]};
+    const checks = [...picks.values()].filter(p => !existing.has(keyOf(p.type, p.target)))
+      .map(p => ({type: p.type, target: p.target, warn: (thr[p.type] || [])[0], crit: (thr[p.type] || [])[1]}));
+    try {
+      const r = await api(`/api/vm/${encodeURIComponent(MOID)}/checks`, {method: 'POST', body: {checks}});
+      toast(`${r.added} kontrol eklendi; ilk sonuçlar birkaç saniye içinde gelir`);
+      picks.clear(); await load(); if (DISC) { renderRoles(DISC.roles, true); renderSvcs(); renderDisks(); }
+      setPick('x|x', false); setTimeout(load, 10000);
+    } catch (e) { toast(e.message, true); }
+  };
+}
+load();
+setInterval(() => { if (!document.hidden && !document.querySelector('.thr input:focus')) load(); }, 30000);
+</script>
+{% endblock %}

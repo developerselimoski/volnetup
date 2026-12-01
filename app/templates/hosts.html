@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% from "_macros.html" import bar %}
+{% block title %}Host'lar{% endblock %}
+{% block content %}
+<div class="topline"><h1>Host'lar</h1><span class="spacer"></span><button type="button" class="btn sm" data-export="#hostsTable" data-title="Hostlar">Excel'e aktar</button></div>
+<div class="card" style="padding:0">
+  <div class="tablewrap">
+  <table class="sortable" id="hostsTable">
+    <thead><tr><th class="sort">Host</th>{% if MULTI_VC %}<th class="sort">vCenter</th>{% endif %}<th class="sort">Cluster</th><th class="sort">Durum</th><th class="sort r">Çekirdek</th><th class="sort r">RAM</th>
+      <th class="sort">CPU</th><th class="sort">RAM %</th><th class="sort r">Disk gec.</th><th class="sort r">Ağ KB/s</th><th class="sort r">VM</th><th class="sort">Sürüm</th></tr></thead>
+    <tbody>
+    {% for h in hosts %}
+      <tr>
+        <td><a href="{{ url_for('host_page', moid=h.moid) }}">{{ h.name }}</a><div class="muted small">{{ h.model or '' }}</div></td>
+        {% if MULTI_VC %}<td>{{ VCS.get(h.vcenter_id, '-') }}</td>{% endif %}<td>{{ h.cluster or '-' }}</td>
+        <td>{% if h.connection_state == 'connected' %}<span class="badge b-ok">bağlı</span>{% else %}<span class="badge b-crit">{{ h.connection_state }}</span>{% endif %}</td>
+        <td class="r">{{ h.cpu_cores }} × {{ h.cpu_mhz }} MHz</td>
+        <td class="r" data-v="{{ h.mem_mb }}">{{ (h.mem_mb / 1024)|num(0) }} GB</td>
+        <td style="min-width:150px" data-v="{{ h.m.cpu_pct if h.m.cpu_pct is not none and h.m.cpu_pct is defined else -1 }}">{{ bar(h.m.cpu_pct) }}</td>
+        <td style="min-width:150px" data-v="{{ h.m.mem_pct if h.m.mem_pct is not none and h.m.mem_pct is defined else -1 }}">{{ bar(h.m.mem_pct) }}</td>
+        <td class="r">{{ h.m.disk_lat_ms|num(0) }} ms</td>
+        <td class="r">{{ ((h.m.net_rx_kbps or 0) + (h.m.net_tx_kbps or 0))|num(0) if h.m else '-' }}</td>
+        <td class="r">{{ h.vm_count }}</td>
+        <td class="small">{{ h.version or '' }}</td>
+      </tr>
+    {% else %}<tr><td colspan="11" class="muted">Henüz host yok</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}<script>setTimeout(() => location.reload(), 60000);</script>{% endblock %}

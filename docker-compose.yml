@@ -1,0 +1,102 @@
+name: vmmon
+
+services:
+  db:
+    image: mysql:8.4
+    container_name: vmmon-db
+    restart: unless-stopped
+    env_file: .env
+    command: ["--innodb-buffer-pool-size=256M", "--max-connections=100"]
+    volumes:
+      - db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  app:
+    build: .
+    image: vmmon:latest
+    pull_policy: build
+    container_name: vmmon-app
+    restart: unless-stopped
+    env_file: app.env
+    environment:
+      - DB_HOST=db
+    ports:
+      - "${HTTPS_PORT:-8444}:8443"
+    volumes:
+      - ./certs:/certs:ro
+      - ./secrets/vcenter.json:/run/secrets/vcenter.json:ro
+      - ./hostctl:/hostctl
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import ssl,urllib.request;urllib.request.urlopen('https://127.0.0.1:8443/healthz',context=ssl._create_unverified_context(),timeout=5)"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 20s
+
+  collector:
+    image: vmmon:latest
+    pull_policy: never
+    container_name: vmmon-collector
+    restart: unless-stopped
+    env_file: app.env
+    environment:
+      - DB_HOST=db
+    command: ["python", "collector.py"]
+    volumes:
+      - ./secrets/vcenter.json:/run/secrets/vcenter.json:ro
+    depends_on:
+      app:
+        condition: service_healthy
+
+  monitor:
+    image: vmmon:latest
+    pull_policy: never
+    container_name: vmmon-monitor
+    restart: unless-stopped
+    env_file: app.env
+    environment:
+      - DB_HOST=db
+    command: ["python", "monitor.py"]
+    sysctls:
+      - net.ipv4.ping_group_range=0 2147483647
+    volumes:
+      - ./secrets/vcenter.json:/run/secrets/vcenter.json:ro
+    depends_on:
+      app:
+        condition: service_healthy
+
+  guacd:
+    image: guacamole/guacd:1.5.5
+    container_name: vmmon-guacd
+    restart: unless-stopped
+    profiles: ["guac"]
+
+  guacamole:
+    image: guacamole/guacamole:1.5.5
+    container_name: vmmon-guacamole
+    restart: unless-stopped
+    profiles: ["guac"]
+    environment:
+      - GUACD_HOSTNAME=guacd
+      - MYSQL_HOSTNAME=db
+      - MYSQL_DATABASE=guacamole_db
+      - MYSQL_USER=guacamole_user
+      - MYSQL_PASSWORD=${GUAC_DB_PASSWORD:-unset}
+    ports:
+      - "${GUAC_PORT:-8092}:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+      guacd:
+        condition: service_started
+
+volumes:
+  db-data:
