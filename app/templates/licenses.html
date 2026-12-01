@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block title %}Lisanslar ve sertifikalar{% endblock %}
+{% block content %}
+<div class="topline"><h1>Lisanslar ve sertifikalar</h1><span class="spacer"></span>
+  <span class="muted small" id="cnt"></span></div>
+
+<h2>Lisanslar ve destek sözleşmeleri</h2>
+<p class="muted small" style="margin-top:-4px">VMware, Veeam, Microsoft, donanım garanti ve destek süreleri gibi bitiş tarihi olan her şeyi buraya ekleyin. Uyarı ve kritik gün sayısına gelindiğinde alarm açılır, e-posta / Teams bildirimi gider.</p>
+{% if current_user.can('admin') %}
+<div class="card" id="licForm" style="margin-bottom:12px">
+  <div class="lic-form">
+    <label>Ad<input id="l_name" placeholder="örn. VMware vSphere Standard" maxlength="255"></label>
+    <label>Üretici / sağlayıcı<input id="l_vendor" placeholder="örn. Broadcom" maxlength="128"></label>
+    <label>Bitiş tarihi<input id="l_exp" type="date"></label>
+    <label>Uyarı (gün)<input id="l_warn" type="number" min="0" value="30" style="width:90px"></label>
+    <label>Kritik (gün)<input id="l_crit" type="number" min="0" value="7" style="width:90px"></label>
+    <label class="wide">Not<input id="l_notes" placeholder="Sözleşme no, adet, bayi..." maxlength="1000"></label>
+  </div>
+  <div class="btns" style="margin-top:10px"><button type="button" class="btn p" id="l_save">Lisans ekle</button>
+    <button type="button" class="btn" id="l_cancel" style="display:none">Vazgeç</button></div>
+</div>
+{% endif %}
+<div class="card" style="padding:0"><div class="tablewrap">
+  <table id="tLic"><thead><tr><th>Durum</th><th>Ad</th><th>Üretici</th><th>Bitiş</th><th class="r">Kalan gün</th><th>Eşik (uyarı / kritik)</th><th>Not</th>{% if current_user.can('admin') %}<th data-noexport></th>{% endif %}</tr></thead>
+  <tbody><tr><td colspan="8" class="muted">Yükleniyor...</td></tr></tbody></table>
+</div></div>
+
+<h2 style="margin-top:22px">FortiGuard lisansları</h2>
+<p class="muted small" style="margin-top:-4px">FortiGate cihazlarında "FortiGuard lisans süresi" kontrolü açık olanlar. Bilgi her izleme turunda API'den güncellenir.</p>
+<div class="card" style="padding:0"><div class="tablewrap">
+  <table id="tFg"><thead><tr><th>Durum</th><th>Cihaz</th><th>Hizmet</th><th>Bitiş</th><th class="r">Kalan gün</th></tr></thead>
+  <tbody><tr><td colspan="5" class="muted">Yükleniyor...</td></tr></tbody></table>
+</div></div>
+
+<h2 style="margin-top:22px">SSL sertifikaları</h2>
+<p class="muted small" style="margin-top:-4px">Cihazlardaki "SSL sertifikası" kontrolleri. Yeni bir adres eklemek için cihazın web arayüzü kontrolünü https ile açın.</p>
+<div class="card" style="padding:0"><div class="tablewrap">
+  <table id="tCert"><thead><tr><th>Durum</th><th>Cihaz</th><th>Adres</th><th>Sertifika</th><th class="r">Kalan gün</th><th>Son kontrol</th></tr></thead>
+  <tbody><tr><td colspan="6" class="muted">Yükleniyor...</td></tr></tbody></table>
+</div></div>
+{% endblock %}
+{% block scripts %}
+<script>
+const ADMIN = {{ 'true' if current_user.can('admin') else 'false' }};
+const $l = id => document.getElementById(id);
+const STB = {ok: '<span class="badge b-ok">Normal</span>', warn: '<span class="badge b-warn">Uyarı</span>',
+             crit: '<span class="badge b-crit">Kritik</span>', unknown: '<span class="badge b-off">Bilinmiyor</span>'};
+const stb = s => STB[s] || STB.unknown;
+const dfmt = s => s ? s.split('-').reverse().join('.') : '-';
+let editId = null, LIC = [];
+async function load() {
+  let d;
+  try { d = await api('/api/licenses'); } catch (e) { return toast(e.message, true); }
+  LIC = d.licenses;
+  $l('tLic').tBodies[0].innerHTML = d.licenses.map(l => `<tr><td>${stb(l.status)}</td><td><b>${esc(l.name)}</b></td><td>${esc(l.vendor || '')}</td>
+    <td>${dfmt(l.expires)}</td><td class="r ${l.days_left < 0 ? 'hot-c' : ''}">${l.days_left ?? '-'}</td><td>${l.warn_days ?? '-'} / ${l.crit_days ?? '-'}</td>
+    <td class="muted wrap">${esc(l.notes || '')}</td>${ADMIN ? `<td style="white-space:nowrap"><button class="btn sm" data-ed="${l.id}">Düzenle</button> <button class="btn sm" data-del="${l.id}">Sil</button></td>` : ''}</tr>`).join('')
+    || `<tr><td colspan="8" class="muted">Henüz lisans eklenmedi.</td></tr>`;
+  $l('tFg').tBodies[0].innerHTML = d.fortiguard.map(f => `<tr><td>${stb(f.status)}</td><td><a href="/devices/${f.device_id}">${esc(f.device)}</a></td><td>${esc(f.label)}</td>
+    <td>${dfmt(f.expires)}</td><td class="r">${f.days}</td></tr>`).join('') || `<tr><td colspan="5" class="muted">FortiGuard lisans kontrolü olan cihaz yok.</td></tr>`;
+  $l('tCert').tBodies[0].innerHTML = d.certs.map(c => `<tr><td>${stb(c.status)}</td><td><a href="/devices/${c.device_id}">${esc(c.device)}</a></td><td>${esc(c.url)}</td>
+    <td class="muted wrap">${esc(c.message || '')}</td><td class="r">${c.days == null ? '-' : fmt(c.days, 0)}</td><td>${c.last_run ? fmtTime(c.last_run, true) : '-'}</td></tr>`).join('')
+    || `<tr><td colspan="6" class="muted">SSL sertifikası kontrolü olan cihaz yok.</td></tr>`;
+  $l('cnt').textContent = `${d.licenses.length} lisans · ${d.fortiguard.length} FortiGuard hizmeti · ${d.certs.length} sertifika`;
+}
+if (ADMIN) {
+  const reset = () => { editId = null; ['l_name', 'l_vendor', 'l_exp', 'l_notes'].forEach(i => $l(i).value = ''); $l('l_warn').value = 30; $l('l_crit').value = 7;
+                        $l('l_save').textContent = 'Lisans ekle'; $l('l_cancel').style.display = 'none'; };
+  $l('l_cancel').onclick = reset;
+  $l('l_save').onclick = async () => {
+    const b = {name: $l('l_name').value.trim(), vendor: $l('l_vendor').value.trim(), expires: $l('l_exp').value,
+               warn_days: $l('l_warn').value, crit_days: $l('l_crit').value, notes: $l('l_notes').value.trim()};
+    try { await api(editId ? `/api/licenses/${editId}` : '/api/licenses', {method: 'POST', body: b}); toast('Kaydedildi'); reset(); load(); }
+    catch (e) { toast(e.message, true); }
+  };
+  $l('tLic').addEventListener('click', async e => {
+    const ed = e.target.closest('[data-ed]'), del = e.target.closest('[data-del]');
+    if (ed) {
+      const l = LIC.find(x => x.id == ed.dataset.ed); editId = l.id;
+      $l('l_name').value = l.name; $l('l_vendor').value = l.vendor || ''; $l('l_exp').value = l.expires; $l('l_warn').value = l.warn_days ?? '';
+      $l('l_crit').value = l.crit_days ?? ''; $l('l_notes').value = l.notes || ''; $l('l_save').textContent = 'Kaydet'; $l('l_cancel').style.display = '';
+      $l('licForm').scrollIntoView({behavior: 'smooth'});
+    }
+    if (del && confirm('Lisans kaydı silinsin mi?')) {
+      try { await api(`/api/licenses/${del.dataset.del}/delete`, {method: 'POST', body: {}}); load(); } catch (er) { toast(er.message, true); }
+    }
+  });
+}
+load();
+setInterval(load, 60000);
+</script>
+{% endblock %}

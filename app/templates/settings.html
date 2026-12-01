@@ -11,7 +11,7 @@
 <div class="topline"><h1>Ayarlar</h1></div>
 <div class="tabs" id="stabs">
   <button data-t="vcenter"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.01M7 17.5h.01M11 6.5h6M11 17.5h6"/></svg>vCenter</button>
-  <button data-t="eposta"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>E-posta</button>
+  <button data-t="eposta"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>E-posta ve Teams</button>
   <button data-t="izleme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>VM içi izleme</button>
   <button data-t="kimlik"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M10.8 12.2L20 3M16 7l3 3M14 9l2 2"/></svg>Kimlik bilgileri</button>
   <button data-t="guac"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8M12 17v4M10 8.5l3.5 2-3.5 2z"/></svg>Guacamole</button>
@@ -104,6 +104,31 @@
   </form>
   {% if info.mail_error %}<div class="flash error" style="margin-top:14px">Son e-posta hatası: {{ info.mail_error }}</div>{% endif %}
   <p class="muted small">Test e-postası, kayıtlı ayarlarla gönderilir; önce kaydedin. Aynı toplama döngüsünde açılan/kapanan alarmlar tek e-postada toplanır.</p>
+</div>
+<div class="card">
+  <h2>Microsoft Teams bildirimleri</h2>
+  <p class="muted small" style="margin-top:0">Alarmlar bir Teams kanalına kart olarak gönderilir. Teams'te kanalın <b>⋯ &gt; Workflows</b> menüsünden <b>"Send webhook alerts to a channel"</b> şablonunu seçin, oluşan webhook adresini buraya yapıştırın.</p>
+  <div class="form-row">
+    <div style="flex:1 1 100%"><label>Webhook adresi {% if info.teams.has_url %}(kayıtlı; değiştirmek için yeni adresi yazın){% endif %}</label>
+      <input id="tm_url" type="password" autocomplete="off" placeholder="{{ '••••••••••••••• (kayıtlı)' if info.teams.has_url else 'https://...powerplatform.com/... ya da https://...logic.azure.com/...' }}"></div>
+  </div>
+  <div class="btns" style="margin-bottom:12px"><label class="check"><input type="checkbox" id="tm_on" {{ 'checked' if info.teams.enabled }}> Alarm bildirimlerini Teams'e gönder</label></div>
+  <div class="btns"><button type="button" class="btn p" id="tm_save">Kaydet</button><button type="button" class="btn" id="tm_test">Test mesajı gönder</button>
+    {% if info.teams.has_url %}<button type="button" class="btn" id="tm_rm">Webhook'u kaldır</button>{% endif %}</div>
+  {% if info.teams.error %}<div class="flash error" style="margin-top:14px">Son Teams hatası: {{ info.teams.error }}</div>{% endif %}
+</div>
+<div class="card">
+  <h2>Özet raporu</h2>
+  <p class="muted small" style="margin-top:0">Seçilen günlerde, belirtilen saatte e-postayla gönderilir: aktif alarmlar, dönemde en çok alarm veren nesneler, en çok CPU / RAM kullanan sanal makineler, hostlar, datastore doluluk eğilimi, depolama sistemleri, snapshot'lar, süresi dolacak lisans / sertifikalar ve sorunlu cihazlar. Dönem, bir önceki rapordan bu yana geçen süredir.</p>
+  <div class="btns" style="margin-bottom:10px"><label class="check"><input type="checkbox" id="sm_on" {{ 'checked' if info.summary.enabled }}> Özet raporunu gönder</label></div>
+  <div class="form-row" style="align-items:end">
+    <div style="flex:2 1 320px"><label>Günler</label><div class="btns" id="sm_days">{% for n in ['Pzt','Sal','Çar','Per','Cum','Cmt','Paz'] %}<label class="check" style="margin-right:6px"><input type="checkbox" value="{{ loop.index0 }}" {{ 'checked' if loop.index0 in info.summary.days }}> {{ n }}</label>{% endfor %}</div></div>
+    <div style="flex:0 0 120px"><label>Saat</label><input id="sm_time" value="{{ info.summary.time }}" placeholder="17:00"></div>
+    <div style="flex:2 1 320px"><label>Alıcılar (boşsa yukarıdaki SMTP alıcıları)</label><input id="sm_to" value="{{ info.summary.to }}" placeholder="it@firma.com, yonetici@firma.com"></div>
+  </div>
+  <div class="btns" style="margin-top:12px"><button type="button" class="btn p" id="sm_save">Kaydet</button><button type="button" class="btn" id="sm_send">Şimdi gönder</button></div>
+  <p class="muted small" style="margin-bottom:0">Son gönderim: {{ info.summary.last_text or 'henüz yok' }}</p>
+  {% if info.summary.error %}<div class="flash error" style="margin-top:10px">Son rapor hatası: {{ info.summary.error }}</div>{% endif %}
 </div>
 </div>
 <div data-p="izleme" style="display:none">
@@ -328,6 +353,36 @@
 {% endblock %}
 {% block scripts %}
 <script>
+(function () {
+  const g = id => document.getElementById(id);
+  g('tm_save').onclick = async () => {
+    try { await api('/api/settings/teams', {method: 'POST', body: {url: g('tm_url').value.trim(), enabled: g('tm_on').checked}}); toast('Teams ayarları kaydedildi'); setTimeout(() => location.reload(), 800); }
+    catch (e) { toast(e.message, true); }
+  };
+  g('tm_test').onclick = async () => {
+    g('tm_test').disabled = true;
+    try { if (g('tm_url').value.trim()) await api('/api/settings/teams', {method: 'POST', body: {url: g('tm_url').value.trim(), enabled: g('tm_on').checked}});
+          await api('/api/settings/teams/test', {method: 'POST', body: {}}); toast('Test mesajı Teams kanalına gönderildi'); }
+    catch (e) { toast(e.message, true); }
+    g('tm_test').disabled = false;
+  };
+  if (g('tm_rm')) g('tm_rm').onclick = async () => {
+    if (!confirm('Teams webhook adresi silinsin ve Teams bildirimleri kapatılsın mı?')) return;
+    try { await api('/api/settings/teams', {method: 'POST', body: {remove: true}}); location.reload(); } catch (e) { toast(e.message, true); }
+  };
+  const sbody = () => ({enabled: g('sm_on').checked, time: g('sm_time').value.trim(), to: g('sm_to').value.trim(),
+                        days: [...document.querySelectorAll('#sm_days input:checked')].map(i => +i.value)});
+  g('sm_save').onclick = async () => {
+    try { await api('/api/settings/summary', {method: 'POST', body: sbody()}); toast('Özet raporu ayarları kaydedildi'); }
+    catch (e) { toast(e.message, true); }
+  };
+  g('sm_send').onclick = async () => {
+    g('sm_send').disabled = true; toast('Rapor hazırlanıyor...');
+    try { const r = await api('/api/settings/summary/send', {method: 'POST', body: {}}); toast('Rapor gönderildi: ' + r.to.join(', ')); }
+    catch (e) { toast(e.message, true); }
+    g('sm_send').disabled = false;
+  };
+})();
 (function () {
   const $u = id => document.getElementById(id);
   let polling = null, busy = false;

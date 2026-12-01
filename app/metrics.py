@@ -53,6 +53,8 @@ LABELS = {
         "disk_lat_ms": "Disk gecikmesi (ms)",
         "net_rx_kbps": "Ağ alınan (KB/s)",
         "net_tx_kbps": "Ağ gönderilen (KB/s)",
+        "snap_age_days": "En eski snapshot yaşı (gün)",
+        "snap_size_gb": "Snapshot boyutu (GB)",
     },
     "host": {
         "cpu_pct": "CPU kullanımı (%)",
@@ -71,7 +73,8 @@ LABELS = {
     },
 }
 
-ENTITY_LABELS = {"vm": "Sanal makine", "host": "Host", "datastore": "Datastore", "device": "Cihaz"}
+ENTITY_LABELS = {"vm": "Sanal makine", "host": "Host", "datastore": "Datastore", "device": "Cihaz", "license": "Lisans"}
+INVENTORY_METRICS = {"snap_age_days", "snap_size_gb"}
 
 DEFAULT_RULES = [
     ("VM CPU Ready yüksek", "vm", "ready_pct", ">", 5, 5, "warning"),
@@ -87,3 +90,11 @@ DEFAULT_RULES = [
     ("Datastore doluluk yüksek", "datastore", "used_pct", ">", 85, 0, "warning"),
     ("Datastore doluluk kritik", "datastore", "used_pct", ">", 95, 0, "critical"),
 ]
+
+NEW_RULES = {
+    "snapshot": [
+        ("Eski snapshot (3 gün)", "vm", "snap_age_days", ">", 3, 0, "warning"),
+        ("Eski snapshot (7 gün)", "vm", "snap_age_days", ">", 7, 0, "critical"),
+        ("Büyük snapshot (50 GB)", "vm", "snap_size_gb", ">", 50, 0, "warning"),
+    ],
+}

@@ -365,3 +365,7 @@ button.con-btn:hover{background:#2f6fdf;color:#fff}
 .upd-msg.err{background:rgba(201,48,44,.12);color:var(--crit)}
 .upd-msg.run,.upd-msg.info{background:rgba(47,111,223,.12);color:#2f6fdf}
 .upd-notes{white-space:pre-wrap;font:12.5px/1.5 inherit;font-family:inherit;max-height:220px;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px 12px;margin:10px 0 0}
+.lic-form{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-end}
+.lic-form label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+.lic-form label input{min-width:150px}
+.lic-form label.wide{flex:1 1 260px}

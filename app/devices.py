@@ -8,6 +8,7 @@ import creds
 import devplus
 import guest
 import snmp
+import storage
 
 CHECKS = {
     "ping": ("Ping", None, None, False, False),
@@ -35,9 +36,21 @@ CHECKS = {
     "ups_runtime": ("UPS tahmini kalan süre (dk)", 15, 5, True, True),
     "printer_status": ("Yazıcı durumu (kağıt, sıkışma, kapak)", None, None, False, True),
     "hw_health": ("Donanım sağlığı", None, None, False, True),
+    "forti_vpn": ("IPsec VPN tüneli", None, None, False, False),
+    "forti_ha": ("FortiGate HA durumu", None, None, False, False),
+    "forti_fw": ("FortiOS firmware sürümü", None, None, False, False),
+    "forti_lic": ("FortiGuard lisans süresi (gün)", 30, 7, True, False),
+    "stor_health": ("Depolama: sistem sağlığı ve alarmlar", None, None, False, False),
+    "stor_cap": ("Depolama: havuz doluluk", 85, 95, False, False),
+    "stor_disk": ("Depolama: disk sağlığı", None, None, False, False),
+    "stor_hw": ("Depolama: denetleyici / güç / fan", None, None, False, False),
 }
-NEEDS = {"inet_ssh": "ssh", "forti_wan": "api", "forti_sdwan": "api", "forti_if": "api", "nas_raid": "nas", "nas_disk": "nas", "nas_temp": "nas"}
-DEVICE_TYPES = ["Firewall", "Switch", "Router", "Modem", "Yazıcı", "UPS", "NAS / Depolama", "Access Point",
+STOR_TYPES = ("stor_health", "stor_cap", "stor_disk", "stor_hw")
+FORTI_API = ("forti_wan", "forti_sdwan", "forti_if", "forti_vpn", "forti_ha", "forti_fw", "forti_lic")
+NEEDS = {"inet_ssh": "ssh", "forti_wan": "api", "forti_sdwan": "api", "forti_if": "api", "forti_vpn": "api", "forti_ha": "api",
+         "forti_fw": "api", "forti_lic": "api", "nas_raid": "nas", "nas_disk": "nas", "nas_temp": "nas",
+         "stor_health": "stor", "stor_cap": "stor", "stor_disk": "stor", "stor_hw": "stor"}
+DEVICE_TYPES = ["Firewall", "Switch", "Router", "Modem", "Yazıcı", "UPS", "NAS / Depolama", "SAN / Depolama sistemi", "Access Point",
                 "Fiziksel sunucu", "Kamera / NVR", "Diğer"]
 
 
@@ -213,6 +226,10 @@ def check_title(c):
         return f"{lbl}: {', '.join(hosts)}"
     if c["type"] == "hw_health":
         return f"{lbl}: {devplus.HW_PARTS.get(c['target'], c['target'])}"
+    if c["type"] in STOR_TYPES:
+        return lbl
+    if c["type"] in ("forti_ha", "forti_fw", "forti_lic"):
+        return lbl
     if c["type"] in ("nas_raid", "nas_disk", "nas_temp", "ups_source", "ups_battery", "ups_charge", "ups_runtime",
                      "printer_status", "forti_wan", "forti_sdwan") and c["target"] in ("", "*"):
         return lbl
@@ -283,6 +300,18 @@ def evaluate(dev, c, ctx):
         return devplus.eval_forti_if(dev, ctx, c["target"])
     if t in ("nas_raid", "nas_disk", "nas_temp"):
         return devplus.eval_nas(dev, ctx, t, c["warn"], c["crit"])
+    if t in ("forti_vpn", "forti_ha", "forti_fw", "forti_lic"):
+        if not dev.get("_api"):
+            return "unknown", None, "FortiGate API anahtarı tanımlı değil"
+        if t == "forti_vpn":
+            return devplus.eval_forti_vpn(dev, ctx, c["target"])
+        if t == "forti_ha":
+            return devplus.eval_forti_ha(dev)
+        if t == "forti_fw":
+            return devplus.eval_forti_fw(dev)
+        return devplus.eval_forti_lic(dev, c["warn"], c["crit"], ctx)
+    if t in STOR_TYPES:
+        return storage.evaluate(dev, ctx, t, c["target"], c["warn"], c["crit"])
 
     if needs_snmp:
         if dev["snmp_version"] not in ("1", "2c", "3"):

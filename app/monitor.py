@@ -11,6 +11,8 @@ import creds
 import devices
 import devplus
 import feedback
+import notify
+import summary
 import updater
 import guest
 import vc
@@ -170,12 +172,8 @@ def sync_alarms(db, etype, moid, name, checks, results, conn_err, now, skip, mut
                                  "entity_type": etype, "metric": "", "op": "", "threshold": None, "notify": 1},
                        {"moid": moid, "entity_name": name, "value": None,
                         "cond": skip_msg if skip or muted else "Normale döndü"}))
-    if events and db.get_setting("smtp_enabled", "0") == "1":
-        try:
-            alarms.send_events(db, events)
-        except Exception as ex:
-            db.set_setting("mail_last_error", f"{now:%Y-%m-%d %H:%M:%S} UTC: {ex}")
-            log(f"e-posta gönderilemedi: {ex}")
+    if events:
+        notify.dispatch(db, events)
 
 
 class Monitor:
@@ -312,9 +310,31 @@ class Monitor:
                                "uptime": s.get("uptime"), "time": now.strftime("%Y-%m-%d %H:%M:%S")})
         db.x("UPDATE devices SET last_run=%s, run_now=0, last_error=%s" + (", last_info=%s" if info else "")
              + " WHERE id=%s", (now, ctx.get("snmp_err"), info, did) if info else (now, ctx.get("snmp_err"), did))
+        if ctx.get("forti_lic") is not None:
+            db.set_setting(f"fg_lic:{did}", json.dumps({"time": time.time(), "items": ctx["forti_lic"]}))
         sync_alarms(db, "device", f"dev:{did}", dev["name"], checks, results, None, now,
                     skip=not dev["enabled"], muted=False, title_fn=devices.check_title, conn_title="",
                     skip_msg="Cihaz izlemesi kapatıldı")
+
+    def check_licenses(self):
+        db, now = self.db, utcnow()
+        rows = db.q("SELECT * FROM licenses")
+        today = datetime.now(alarms.TZ).date()
+        for r in rows:
+            days = (r["expires"] - today).days
+            st = "crit" if days <= (r["crit_days"] if r["crit_days"] is not None else 7) else \
+                "warn" if days <= (r["warn_days"] if r["warn_days"] is not None else 30) else "ok"
+            msg = (f"Süresi doldu ({r['expires']:%d.%m.%Y})" if days < 0 else
+                   f"Bitiş {r['expires']:%d.%m.%Y} · {days} gün kaldı") + (f" · {r['vendor']}" if r["vendor"] else "")
+            db.x("UPDATE licenses SET status=%s, days_left=%s, message=%s WHERE id=%s", (st, days, msg, r["id"]))
+            chk = {"id": 1, "type": "license"}
+            sync_alarms(db, "license", f"lic:{r['id']}", r["name"], [chk], {1: (st, days, msg)}, None, now,
+                        skip=False, muted=False, title_fn=lambda c: "Lisans süresi", conn_title="", skip_msg="")
+        ids = {f"lic:{r['id']}" for r in rows}
+        for a in db.q("SELECT DISTINCT moid, entity_name FROM alarms WHERE entity_type='license' AND resolved_at IS NULL"):
+            if a["moid"] not in ids:
+                sync_alarms(db, "license", a["moid"], a["entity_name"], [], {}, None, now, skip=True, muted=False,
+                            title_fn=lambda c: "Lisans süresi", conn_title="", skip_msg="Lisans kaydı silindi")
 
     def maintenance(self):
         if time.time() - self.last_maint < 3600:
@@ -353,6 +373,13 @@ class Monitor:
                     pool.submit(self.run_device, r["id"])
                 self.db.set_setting("monitor_last_loop", utcnow().strftime("%Y-%m-%d %H:%M:%S"))
                 self.maintenance()
+                if time.time() - getattr(self, "last_lic", 0) > 3600 or self.db.get_setting("licenses_changed") == "1":
+                    self.last_lic = time.time()
+                    self.db.set_setting("licenses_changed", "0")
+                    self.check_licenses()
+                if time.time() - getattr(self, "last_sum", 0) > 60:
+                    self.last_sum = time.time()
+                    summary.maybe_send(self.db)
                 if time.time() - getattr(self, "last_upd", 0) > 3600:
                     self.last_upd = time.time()
                     updater.maybe_check(self.db)

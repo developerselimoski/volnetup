@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 import mailer
-from metrics import VM_COLS, HOST_COLS, LABELS, ENTITY_LABELS
+from metrics import VM_COLS, HOST_COLS, LABELS, ENTITY_LABELS, INVENTORY_METRICS
 
 TZ = ZoneInfo(os.environ.get("DISPLAY_TZ", "Europe/Istanbul"))
 SEV_TR = {"warning": "Uyarı", "critical": "Kritik"}
@@ -24,6 +24,21 @@ def _values(db, rule):
             names[r["moid"]] = r["name"]
             if metric == "used_pct":
                 vals[r["moid"]] = (r["capacity_gb"] - r["free_gb"]) / r["capacity_gb"] * 100
+        return vals, set(vals), names, set(names)
+
+    if et == "vm" and metric in INVENTORY_METRICS:
+        rows = db.q("SELECT moid, name, snap_count, snap_size_gb, "
+                    "TIMESTAMPDIFF(SECOND, snap_oldest, UTC_TIMESTAMP()) / 86400 age FROM vms "
+                    "WHERE present=1 AND is_template=0")
+        vals, names = {}, {}
+        for r in rows:
+            names[r["moid"]] = r["name"]
+            if r["snap_count"]:
+                v = r["age"] if metric == "snap_age_days" else r["snap_size_gb"]
+                if v is not None:
+                    vals[r["moid"]] = float(v)
+            else:
+                vals[r["moid"]] = 0.0
         return vals, set(vals), names, set(names)
 
     if et == "vm":
@@ -110,14 +125,10 @@ def evaluate(db):
                                                "value": vals.get(moid), "threshold": threshold(moid),
                                                "note": "kapsam dışı bırakıldı" if excluded else ""}))
 
-    notify = [e for e in events if e[1]["notify"]]
-    if notify and (db.get_setting("smtp_enabled", "0") == "1"):
-        try:
-            send_events(db, notify)
-            db.set_setting("mail_last_error", "")
-        except Exception as ex:
-            db.set_setting("mail_last_error", f"{now:%Y-%m-%d %H:%M:%S} UTC: {ex}")
-            print(f"[alarm] e-posta gönderilemedi: {ex}", flush=True)
+    notify_ev = [e for e in events if e[1]["notify"]]
+    if notify_ev:
+        import notify
+        notify.dispatch(db, notify_ev)
     return events
 
 

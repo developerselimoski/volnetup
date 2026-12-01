@@ -68,7 +68,7 @@ function thrCell(c) {
   const inv = CK[c.type] && CK[c.type].inv;
   const noThr = ['ping', 'tcp', 'http', 'ssh', 'snmp_uptime', 'snmp_if'].includes(c.type) || (CK[c.type] && !CK[c.type].thr);
   if (noThr) return '<span class="muted small">—</span>';
-  const unit = c.type === 'cert' ? ' gün' : c.type === 'snmp_oid' ? '' : c.type === 'nas_temp' ? ' °C' : c.type === 'ups_runtime' ? ' dk' : ' %';
+  const unit = c.type === 'cert' ? ' gün' : c.type === 'snmp_oid' ? '' : c.type === 'nas_temp' ? ' °C' : c.type === 'forti_lic' ? ' gün' : ['forti_vpn', 'forti_ha', 'forti_fw', 'stor_health', 'stor_disk', 'stor_hw'].includes(c.type) ? '' : c.type === 'ups_runtime' ? ' dk' : ' %';
   if (!ADMIN) return `<span class="small">${inv ? '≤' : '≥'} ${fmt(c.warn, 0)} / ${fmt(c.crit, 0)}${unit}</span>`;
   return `<span class="thr small" style="white-space:nowrap">${inv ? '≤' : '≥'} <input data-w="${c.id}" value="${c.warn ?? ''}" style="width:56px;padding:3px 6px"> / <input data-c="${c.id}" value="${c.crit ?? ''}" style="width:56px;padding:3px 6px">${unit}
     <button class="btn sm" data-save="${c.id}">Kaydet</button></span>`;

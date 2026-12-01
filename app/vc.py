@@ -1,6 +1,7 @@
 import json
 import os
 import threading
+from datetime import timezone
 
 from pyVim.connect import SmartConnect, Disconnect
 from pyVmomi import vim, vmodl
@@ -133,7 +134,7 @@ def collect(si, vimtype, props):
 VM_PROPS = ["name", "runtime.powerState", "runtime.host", "config.hardware.numCPU",
             "config.hardware.memoryMB", "config.guestFullName", "guest.ipAddress",
             "guest.toolsRunningStatus", "summary.storage.committed",
-            "summary.storage.uncommitted", "config.template", "config.annotation"]
+            "summary.storage.uncommitted", "config.template", "config.annotation", "snapshot"]
 
 HOST_PROPS = ["name", "parent", "runtime.connectionState", "runtime.powerState",
               "hardware.cpuInfo.numCpuCores", "hardware.cpuInfo.hz", "hardware.memorySize",
@@ -143,6 +144,36 @@ DS_PROPS = ["name", "summary.type", "summary.capacity", "summary.freeSpace",
             "summary.uncommitted", "summary.accessible"]
 
 GB = 1024 ** 3
+
+
+def snap_summary(snap, obj):
+    out = {"snap_count": 0, "snap_oldest": None, "snap_size_gb": None}
+    if not snap or not getattr(snap, "rootSnapshotList", None):
+        return out
+    times = []
+
+    def walk(lst):
+        for s in lst or []:
+            out["snap_count"] += 1
+            if s.createTime:
+                times.append(s.createTime)
+            walk(s.childSnapshotList)
+
+    walk(snap.rootSnapshotList)
+    if times:
+        t = min(times)
+        out["snap_oldest"] = t.astimezone(timezone.utc).replace(tzinfo=None) if t.tzinfo else t
+    try:
+        lx = obj.layoutEx
+        files = {f.key: f for f in (lx.file or [])}
+        keys = {f.key for f in files.values() if f.type in ("snapshotData", "snapshotMemory")}
+        for d in lx.disk or []:
+            for ch in (d.chain or [])[1:]:
+                keys.update(ch.fileKey or [])
+        out["snap_size_gb"] = round(sum((files[k].size or 0) for k in keys if k in files) / GB, 2)
+    except Exception:
+        pass
+    return out
 
 
 def inventory(si):
@@ -187,6 +218,7 @@ def inventory(si):
             "is_template": 1 if v.get("config.template") else 0,
             "annotation": v.get("config.annotation"),
             "obj": v["obj"],
+            **snap_summary(v.get("snapshot"), v["obj"]),
         })
 
     dss = []

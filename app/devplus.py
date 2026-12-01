@@ -290,6 +290,140 @@ def eval_forti_sdwan(dev, target):
     return st, (round(min(best), 1) if best else None), " · ".join(parts)[:900]
 
 
+def _gb(b):
+    b = b or 0
+    return f"{b / 1024 ** 3:.1f} GB" if b >= 1024 ** 3 else f"{b / 1024 ** 2:.0f} MB"
+
+
+def forti_vpns(dev):
+    mon = forti_get(dev, "/api/v2/monitor/vpn/ipsec") or []
+    out = {}
+    for t in mon:
+        if t.get("parent"):
+            continue
+        ps = t.get("proxyid") or []
+        up = [p for p in ps if (p.get("status") or "").lower() == "up"]
+        out[t.get("name")] = {"name": t.get("name"), "remote": t.get("rgwy") or "", "phase2": len(ps), "up": len(up),
+                              "in": t.get("incoming_bytes") or sum(p.get("incoming_bytes") or 0 for p in ps),
+                              "out": t.get("outgoing_bytes") or sum(p.get("outgoing_bytes") or 0 for p in ps),
+                              "comment": t.get("comments") or ""}
+    try:
+        for p in forti_get(dev, "/api/v2/cmdb/vpn.ipsec/phase1-interface?format=name|type|remote-gw|comments") or []:
+            if p.get("type") == "dynamic":
+                out.pop(p.get("name"), None)
+            elif p.get("name") in out and p.get("comments"):
+                out[p["name"]]["comment"] = p["comments"]
+    except guest.GuestError:
+        pass
+    return list(out.values())
+
+
+def eval_forti_vpn(dev, ctx, name):
+    if "forti_vpn" not in ctx:
+        ctx["forti_vpn"] = {t["name"]: t for t in forti_vpns(dev)}
+    t = ctx["forti_vpn"].get(name)
+    if not t:
+        return "crit", 0, f"{name}: tünel bulunamadı (silinmiş ya da adı değişmiş olabilir)"
+    lbl = name + (f" ({t['comment']})" if t["comment"] else "") + (f" → {t['remote']}" if t["remote"] else "")
+    traffic = f" · alınan {_gb(t['in'])}, gönderilen {_gb(t['out'])}" if t["in"] or t["out"] else ""
+    if not t["phase2"] or not t["up"]:
+        return "crit", 0, f"{lbl}: tünel kapalı"
+    if t["up"] < t["phase2"]:
+        return "warn", t["up"], f"{lbl}: {t['up']}/{t['phase2']} phase 2 açık" + traffic
+    return "ok", t["up"], f"{lbl}: açık ({t['up']} phase 2)" + traffic
+
+
+def eval_forti_ha(dev):
+    cfg = forti_get(dev, "/api/v2/cmdb/system/ha") or {}
+    if isinstance(cfg, list):
+        cfg = cfg[0] if cfg else {}
+    mode = cfg.get("mode") or "standalone"
+    if mode == "standalone":
+        return "ok", 0, "HA yapılandırılmamış (standalone)"
+    peers = forti_get(dev, "/api/v2/monitor/system/ha-peer") or []
+    n = len(peers)
+    names = ", ".join(f"{p.get('hostname') or p.get('serial_no')}" + (" (primary)" if p.get("primary") or p.get("is_primary") else "")
+                      for p in peers)
+    if n < 2:
+        return "crit", n, f"HA ({mode}): küme üyesi eksik, yalnız {n} cihaz görünüyor" + (f" · {names}" if names else "")
+    sums = forti_get(dev, "/api/v2/monitor/system/ha-checksums") or []
+    allsum = {str((s.get("checksum") or {}).get("all") or (s.get("checksum") or {}).get("global")) for s in sums if s.get("checksum")}
+    if len(allsum) > 1:
+        return "warn", n, f"HA ({mode}): {n} üye ama yapılandırma senkron değil · {names}"
+    return "ok", n, f"HA ({mode}): {n} üye, senkron · {names}"
+
+
+def _ver(v):
+    return tuple(int(x) for x in re.findall(r"\d+", str(v or ""))[:3])
+
+
+def eval_forti_fw(dev):
+    fw = forti_get(dev, "/api/v2/monitor/system/firmware") or {}
+    cur = fw.get("current") or {}
+    cv = cur.get("version") or (f"v{cur.get('major')}.{cur.get('minor')}.{cur.get('patch')}" if cur.get("major") is not None else "")
+    if not cv:
+        return "unknown", None, "Firmware bilgisi alınamadı"
+    ct = _ver(cv)
+    build = f" (build {cur.get('build')})" if cur.get("build") else ""
+    avail = [a for a in fw.get("available") or [] if a.get("version")]
+    same = sorted({a["version"] for a in avail if _ver(a["version"])[:2] == ct[:2] and _ver(a["version"]) > ct}, key=_ver)
+    newer = sorted({a["version"] for a in avail if _ver(a["version"])[:2] > ct[:2]}, key=_ver)
+    val = float(".".join(str(x) for x in ct[:2])) if len(ct) >= 2 else None
+    msg = f"FortiOS {cv}{build}"
+    if same:
+        return "warn", val, msg + f" · aynı dalda yeni sürüm var: {same[-1]}" + (f" · yeni dal: {newer[-1]}" if newer else "")
+    if not avail:
+        return "ok", val, msg + " · FortiGuard sürüm listesi alınamadı"
+    return "ok", val, msg + " · bu dalın son sürümü" + (f" · yeni dal: {newer[-1]}" if newer else "")
+
+
+FG_SERVICES = {"forticare": "FortiCare destek", "antivirus": "Antivirüs", "ips": "IPS", "appctrl": "Uygulama kontrolü",
+               "web_filtering": "Web filtreleme", "antispam": "Antispam", "industrial_db": "Endüstriyel DB",
+               "botnet_ip": "Botnet IP", "botnet_domain": "Botnet domain", "mobile_malware": "Mobil zararlı yazılım",
+               "blacklist_certificates": "Kara liste sertifikaları", "security_rating": "Security Rating",
+               "outbreak_prevention": "Outbreak Prevention", "fortiguard_ai": "FortiGuard AI", "sdwan_network_monitor": "SD-WAN Network Monitor",
+               "fortiguard": "FortiGuard", "forticloud": "FortiCloud", "vdom": "VDOM", "forti_ems": "FortiClient EMS",
+               "ai_malware_detection": "AI malware detection", "data_leak_prevention": "DLP", "internet_service_db": "Internet Service DB",
+               "iot_detection": "IoT detection", "device_os_id": "Device/OS ID", "ot_detection": "OT detection",
+               "ot_signature": "OT signatures", "ot_virtual_patching": "OT virtual patching", "dns_filter": "DNS filtre",
+               "attack_surface_security": "Attack Surface Security", "fortitoken_cloud": "FortiToken Cloud"}
+
+
+def forti_licenses(dev):
+    res = forti_get(dev, "/api/v2/monitor/license/status") or {}
+    out = []
+    for k, v in res.items():
+        if not isinstance(v, dict):
+            continue
+        exp = v.get("expires") or v.get("expiry_date")
+        st = (v.get("status") or "").lower()
+        if not isinstance(exp, (int, float)) or exp <= 0 or st in ("no_license", "unavailable", "disabled"):
+            continue
+        out.append({"service": k, "label": FG_SERVICES.get(k, k.replace("_", " ").title()), "status": st, "expires": exp})
+    return sorted(out, key=lambda x: x["expires"])
+
+
+def eval_forti_lic(dev, warn, crit, ctx=None):
+    lic = forti_licenses(dev)
+    if ctx is not None:
+        ctx["forti_lic"] = lic
+    if not lic:
+        return "unknown", None, "Süresi olan FortiGuard lisansı bulunamadı"
+    now = time.time()
+    first = lic[0]
+    days = (first["expires"] - now) / 86400
+    st = "crit" if (crit is not None and days <= crit) or days < 0 else "warn" if warn is not None and days <= warn else "ok"
+    fmt_d = lambda e: time.strftime("%d.%m.%Y", time.localtime(e))
+    soon = [x for x in lic if (x["expires"] - now) / 86400 <= (warn or 30)]
+    if days < 0:
+        msg = "Süresi dolmuş: " + ", ".join(f"{x['label']} ({fmt_d(x['expires'])})" for x in lic if x["expires"] < now)
+    elif soon:
+        msg = "Yaklaşan bitiş: " + ", ".join(f"{x['label']} {fmt_d(x['expires'])} ({(x['expires'] - now) / 86400:.0f} gün)" for x in soon[:8])
+    else:
+        msg = f"En yakın bitiş: {first['label']} {fmt_d(first['expires'])} ({days:.0f} gün)"
+    return st, round(days, 1), msg
+
+
 SYNO = {"system": "1.3.6.1.4.1.6574.1.1.0", "temp": "1.3.6.1.4.1.6574.1.2.0",
         "disk_table": "1.3.6.1.4.1.6574.2.1.1", "raid_table": "1.3.6.1.4.1.6574.3.1.1"}
 QNAP = {"systemp": "1.3.6.1.4.1.24681.1.2.6.0", "hd_table": "1.3.6.1.4.1.24681.1.2.11.1",
@@ -637,6 +771,12 @@ def discover_extra(p, kind, sys_oid=None):
                 out["forti"]["sdwan"] = forti_sdwan(dev)
             except guest.GuestError:
                 out["forti"]["sdwan"] = []
+            for k, fn in (("vpns", lambda: forti_vpns(dev)), ("ha", lambda: eval_forti_ha(dev)[2]),
+                          ("fw", lambda: eval_forti_fw(dev)[2]), ("lic", lambda: eval_forti_lic(dev, 30, 7)[2])):
+                try:
+                    out["forti"][k] = fn()
+                except guest.GuestError as e:
+                    out["forti"][k] = [] if k == "vpns" else str(e)
         except guest.GuestError as e:
             out["forti"] = {"ok": False, "msg": str(e)}
     cfg = None
@@ -644,6 +784,11 @@ def discover_extra(p, kind, sys_oid=None):
         cfg = {"host": p["address"], "port": p.get("snmp_port") or 161, "version": p["snmp_version"],
                "community": p.get("snmp_community"), "user": p.get("snmp_user"), "auth_proto": p.get("snmp_auth_proto"),
                "auth_pass": p.get("snmp_auth"), "priv_proto": p.get("snmp_priv_proto"), "priv_pass": p.get("snmp_priv")}
+    if kind == "storage":
+        import storage
+        dev["_snmp"] = cfg
+        v = p.get("stor_vendor") or ""
+        out["stor"] = storage.discover(dev, v) if v in storage.VENDORS else {"ok": False, "msg": "Marka / model seçin"}
     if kind == "nas":
         dev["_snmp"] = cfg
         ctx = {}

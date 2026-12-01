@@ -46,6 +46,9 @@ CREATE TABLE IF NOT EXISTS vms (
   uncommitted_gb DOUBLE,
   is_template TINYINT(1) NOT NULL DEFAULT 0,
   annotation TEXT,
+  snap_count INT NOT NULL DEFAULT 0,
+  snap_oldest DATETIME NULL,
+  snap_size_gb DOUBLE NULL,
   present TINYINT(1) NOT NULL DEFAULT 1,
   updated_at DATETIME,
   KEY idx_host (host_moid),
@@ -314,4 +317,18 @@ CREATE TABLE IF NOT EXISTS vm_console (
   moid VARCHAR(64) PRIMARY KEY,
   conn_id VARCHAR(32) NOT NULL,
   updated_at DATETIME NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS licenses (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(255) NOT NULL,
+  vendor VARCHAR(128) NULL,
+  expires DATE NOT NULL,
+  warn_days INT NULL DEFAULT 30,
+  crit_days INT NULL DEFAULT 7,
+  notes VARCHAR(1000) NULL,
+  status VARCHAR(16) NULL,
+  days_left INT NULL,
+  message VARCHAR(500) NULL,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

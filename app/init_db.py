@@ -3,7 +3,7 @@ import os
 import creds
 import vc
 from db import wait_for_db
-from metrics import DEFAULT_RULES
+from metrics import DEFAULT_RULES, NEW_RULES
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -28,6 +28,9 @@ def main():
         ("alarms", "severity", "VARCHAR(16) NULL"),
         ("alarms", "detail", "VARCHAR(1000) NULL"),
         ("vms", "vcenter_id", "INT NOT NULL DEFAULT 1"),
+        ("vms", "snap_count", "INT NOT NULL DEFAULT 0"),
+        ("vms", "snap_oldest", "DATETIME NULL"),
+        ("vms", "snap_size_gb", "DOUBLE NULL"),
         ("hosts", "vcenter_id", "INT NOT NULL DEFAULT 1"),
         ("datastores", "vcenter_id", "INT NOT NULL DEFAULT 1"),
     ):
@@ -52,6 +55,12 @@ def main():
         db.many("INSERT INTO alarm_rules (name, entity_type, metric, op, threshold, duration_min, severity) "
                 "VALUES (%s,%s,%s,%s,%s,%s,%s)", DEFAULT_RULES)
         db.set_setting("rules_seeded", "1")
+    for key, rules in NEW_RULES.items():
+        if db.get_setting(f"rules_seeded_{key}") != "1":
+            db.many("INSERT INTO alarm_rules (name, entity_type, metric, op, threshold, duration_min, severity) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s)", rules)
+            db.set_setting(f"rules_seeded_{key}", "1")
+            print(f"[init] yeni alarm kuralları eklendi: {key}", flush=True)
     print("[init] veritabanı hazır", flush=True)
 
 

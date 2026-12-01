@@ -105,11 +105,12 @@ class Collector:
                   h["cpu_cores"], h["cpu_mhz"], h["mem_mb"], h["version"], h["model"],
                   h["vm_count"], now) for h in hosts])
         db.many("REPLACE INTO vms (moid,vcenter_id,name,power_state,host_moid,num_cpu,mem_mb,guest_os,ip,"
-                "tools_status,committed_gb,uncommitted_gb,is_template,annotation,present,updated_at) VALUES "
-                "(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,1,%s)",
+                "tools_status,committed_gb,uncommitted_gb,is_template,annotation,snap_count,snap_oldest,snap_size_gb,"
+                "present,updated_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,1,%s)",
                 [(g(v["moid"]), st.vcid, v["name"], v["power_state"], g(v["host_moid"]), v["num_cpu"], v["mem_mb"],
                   v["guest_os"], v["ip"], v["tools_status"], v["committed_gb"], v["uncommitted_gb"],
-                  v["is_template"], v["annotation"], now) for v in vms])
+                  v["is_template"], v["annotation"], v["snap_count"], v["snap_oldest"], v["snap_size_gb"], now)
+                 for v in vms])
         db.many("REPLACE INTO datastores (moid,vcenter_id,name,type,capacity_gb,free_gb,uncommitted_gb,is_accessible,"
                 "present,updated_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,1,%s)",
                 [(g(d["moid"]), st.vcid, d["name"], d["type"], d["capacity_gb"], d["free_gb"],

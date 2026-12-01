@@ -19,6 +19,9 @@ import devplus
 import feedback
 import guac
 import updater
+import alarms
+import notify
+import summary
 import guest
 import hostctl
 import i18n
@@ -50,6 +53,8 @@ ACTIONS = {
     "vcenter_create": "vCenter ekle", "vcenter_update": "vCenter güncelle", "vcenter_delete": "vCenter sil",
     "device_create": "Cihaz ekle", "device_update": "Cihaz güncelle", "device_delete": "Cihaz sil",
     "device_test": "Cihaz bağlantı testi", "device_check_delete": "Cihaz kontrolü sil",
+    "license_create": "Lisans ekle", "license_update": "Lisans güncelle", "license_delete": "Lisans sil",
+    "teams_test": "Teams test mesajı", "summary_send": "Özet raporu gönder",
     "update_check": "Güncellemeleri denetle (GitHub)", "update_apply": "Güncelleme yükle",
     "setup_finish": "İlk kurulum", "host_setup_apply": "İlk kurulum (sunucu)",
 }
@@ -324,6 +329,9 @@ def _ctx():
             "open_alarms": d.one("SELECT COUNT(*) n FROM alarms WHERE resolved_at IS NULL")["n"],
             "dev_bad": d.one("SELECT COUNT(DISTINCT c.device_id) n FROM device_checks c JOIN devices v ON v.id=c.device_id "
                              "WHERE v.enabled=1 AND c.enabled=1 AND c.status='crit'")["n"],
+            "lic_bad": d.one("SELECT (SELECT COUNT(*) FROM licenses WHERE status IN ('warn','crit')) + "
+                             "(SELECT COUNT(*) FROM device_checks c JOIN devices v ON v.id=c.device_id WHERE v.enabled=1 "
+                             "AND c.enabled=1 AND c.type IN ('cert','forti_lic') AND c.status IN ('warn','crit')) n")["n"],
         }
         if last_ok:
             age = (datetime.now(timezone.utc).replace(tzinfo=None)
@@ -1149,6 +1157,14 @@ def settings_page():
     info["system_lang"] = mailer.system_lang(d)
     info["version"] = updater.current()
     info["monitor_last_loop"] = d.get_setting("monitor_last_loop")
+    if request.host_url and d.get_setting("panel_url") != request.host_url.rstrip("/"):
+        d.set_setting("panel_url", request.host_url.rstrip("/"))
+    info["teams"] = {"enabled": d.get_setting("teams_enabled", "0") == "1", "has_url": bool(d.get_setting("teams_url_enc")),
+                     "error": d.get_setting("teams_last_error", "")}
+    sc = summary.config(d)
+    if sc["last"]:
+        sc["last_text"] = datetime.fromtimestamp(float(sc["last"]), TZ).strftime("%d.%m.%Y %H:%M")
+    info["summary"] = sc
     gc = {k: d.get_setting(k, "") for k in ("guac_url", "guac_public_url", "guac_user", "guac_mode", "guac_kbd", "guac_verify")}
     gc["has_pass"] = bool(d.get_setting("guac_pass_enc"))
     info["guac"] = gc
@@ -1848,6 +1864,8 @@ def dev_kind(t):
     t = (t or "").lower()
     for k, rx in (("firewall", r"firewall|güvenlik duvar|forti|palo|sophos|utm"), ("switch", r"switch|anahtar"),
                   ("router", r"router|yönlendir|modem"), ("printer", r"yazıcı|printer|mfp|tarayıcı"), ("ups", r"ups|güç"),
+                  ("storage", r"\bsan\b|depolama sistemi|powerstore|unity|powervault|powerscale|isilon|data ?domain|"
+                              r"\bmsa\b|nimble|alletra|primera|3par|storeonce"),
                   ("nas", r"nas|depolama|storage|san"), ("ap", r"access|wifi|wi-fi|kablosuz|ap$"),
                   ("server", r"sunucu|server|idrac|ilo"), ("camera", r"kamera|nvr|dvr|camera")):
         if re.search(rx, t):
@@ -1871,7 +1889,7 @@ def _dev_input(data, existing=None):
          "snmp_cred_id": int(data["snmp_cred_id"]) if str(data.get("snmp_cred_id") or "").isdigit() else None,
          "api_enabled": bool(data.get("api_enabled")), "api_token": str(data.get("api_token") or "").strip(),
          "api_cred_id": int(data["api_cred_id"]) if str(data.get("api_cred_id") or "").isdigit() else None,
-         "inet_target": g_("inet_target")[:255]}
+         "inet_target": g_("inet_target")[:255], "stor_vendor": g_("stor_vendor")[:32]}
     if not p["has_creds"]:
         p["cred_id"] = None
     if p["snmp_version"] == "none":
@@ -1972,6 +1990,21 @@ def _dev_checks_input(items, p):
                 raise ValueError("FortiGate API kontrolleri için API anahtarı gerekli")
             if not re.match(r"^[\w.\-:]{1,35}$", target):
                 raise ValueError(f"Geçersiz arabirim adı: {target}")
+        if t in ("forti_vpn", "forti_ha", "forti_fw", "forti_lic"):
+            if not p["api_enabled"]:
+                raise ValueError("FortiGate API kontrolleri için API anahtarı gerekli")
+            if t == "forti_vpn" and not re.match(r"^[\w.\-: ]{1,35}$", target):
+                raise ValueError(f"Geçersiz tünel adı: {target}")
+            if t != "forti_vpn":
+                target = "*"
+        if t in devices.STOR_TYPES:
+            if target not in devices.storage.VENDORS:
+                raise ValueError("Depolama sistemi markası / modeli seçin")
+            if target in devices.storage.SNMP_ONLY:
+                if p["snmp_version"] == "none":
+                    raise ValueError("Data Domain kontrolleri için SNMP gerekli")
+            elif not p["has_creds"]:
+                raise ValueError("Depolama sistemi kontrolleri için yönetici kullanıcı adı ve parola gerekli")
         if t in ("nas_raid", "nas_disk", "nas_temp"):
             if p["snmp_version"] == "none" and not p["has_creds"]:
                 raise ValueError("NAS kontrolleri için SNMP ya da NAS web girişi (kimlik bilgisi) gerekli")
@@ -2070,6 +2103,90 @@ def devices_page():
     return render_template("devices.html", fav_only=False)
 
 
+@app.route("/licenses")
+@login_required
+def licenses_page():
+    return render_template("licenses.html")
+
+
+@app.route("/api/licenses")
+@login_required
+def api_licenses():
+    d = db()
+    today = datetime.now(TZ).date()
+    lic = []
+    for r in d.q("SELECT * FROM licenses ORDER BY expires"):
+        days = (r["expires"] - today).days
+        st = "crit" if days <= (r["crit_days"] if r["crit_days"] is not None else 7) else \
+            "warn" if days <= (r["warn_days"] if r["warn_days"] is not None else 30) else "ok"
+        lic.append({"id": r["id"], "name": r["name"], "vendor": r["vendor"], "expires": r["expires"].isoformat(),
+                    "warn_days": r["warn_days"], "crit_days": r["crit_days"], "notes": r["notes"], "status": st, "days_left": days})
+    fg = []
+    for c in d.q("SELECT c.device_id, c.warn, c.crit, v.name FROM device_checks c JOIN devices v ON v.id=c.device_id "
+                 "WHERE c.type='forti_lic' AND c.enabled=1 ORDER BY v.name"):
+        try:
+            items = json.loads(d.get_setting(f"fg_lic:{c['device_id']}") or "{}").get("items") or []
+        except ValueError:
+            items = []
+        for it in items:
+            days = int((it["expires"] - time.time()) // 86400)
+            st = "crit" if days <= (c["crit"] if c["crit"] is not None else 7) else "warn" if days <= (c["warn"] if c["warn"] is not None else 30) else "ok"
+            fg.append({"device_id": c["device_id"], "device": c["name"], "label": it["label"], "status": st, "days": days,
+                       "expires": datetime.fromtimestamp(it["expires"], TZ).date().isoformat()})
+    fg.sort(key=lambda x: x["days"])
+    certs = [{"device_id": c["device_id"], "device": c["name"], "url": c["target"], "status": c["status"] or "unknown",
+              "days": c["value"], "message": c["message"], "last_run": epoch_ms(c["last_run"])}
+             for c in d.q("SELECT c.*, v.name FROM device_checks c JOIN devices v ON v.id=c.device_id "
+                          "WHERE c.type='cert' AND c.enabled=1 ORDER BY c.value IS NULL, c.value")]
+    return jsonify(licenses=lic, fortiguard=fg, certs=certs)
+
+
+@app.route("/api/licenses", methods=["POST"])
+@app.route("/api/licenses/<int:lid>", methods=["POST"])
+@require("admin")
+def api_license_save(lid=None):
+    f = request.get_json(silent=True) or {}
+    name, vendor = str(f.get("name") or "").strip()[:255], str(f.get("vendor") or "").strip()[:128] or None
+    notes = str(f.get("notes") or "").strip()[:1000] or None
+    if not name:
+        return jsonify(error="Lisans adını girin"), 400
+    try:
+        exp = datetime.strptime(str(f.get("expires") or ""), "%Y-%m-%d").date()
+    except ValueError:
+        return jsonify(error="Geçerli bir bitiş tarihi seçin"), 400
+    try:
+        w = int(f["warn_days"]) if str(f.get("warn_days") or "").strip() != "" else None
+        c = int(f["crit_days"]) if str(f.get("crit_days") or "").strip() != "" else None
+        assert (w is None or 0 <= w <= 3650) and (c is None or 0 <= c <= 3650)
+    except (ValueError, AssertionError):
+        return jsonify(error="Geçersiz gün sayısı"), 400
+    d = db()
+    if lid:
+        if not d.one("SELECT id FROM licenses WHERE id=%s", (lid,)):
+            abort(404)
+        d.x("UPDATE licenses SET name=%s, vendor=%s, expires=%s, warn_days=%s, crit_days=%s, notes=%s WHERE id=%s",
+            (name, vendor, exp, w, c, notes, lid))
+    else:
+        d.x("INSERT INTO licenses (name, vendor, expires, warn_days, crit_days, notes) VALUES (%s,%s,%s,%s,%s,%s)",
+            (name, vendor, exp, w, c, notes))
+    d.set_setting("licenses_changed", "1")
+    audit("license_update" if lid else "license_create", name, f"{exp:%d.%m.%Y}")
+    return jsonify(ok=True)
+
+
+@app.route("/api/licenses/<int:lid>/delete", methods=["POST"])
+@require("admin")
+def api_license_delete(lid):
+    d = db()
+    r = d.one("SELECT name FROM licenses WHERE id=%s", (lid,))
+    if not r:
+        abort(404)
+    d.x("DELETE FROM licenses WHERE id=%s", (lid,))
+    d.set_setting("licenses_changed", "1")
+    audit("license_delete", r["name"])
+    return jsonify(ok=True)
+
+
 @app.route("/favorites")
 @login_required
 def favorites_page():
@@ -2107,7 +2224,7 @@ def device_wizard(did=None):
                       "('device','linux','snmp2','snmp3','apitoken') ORDER BY name")
     return render_template("device_wizard.html", dev=_dev_public(dev) if dev else None, checks=checks,
                            TYPES=devices.DEVICE_TYPES, CREDS=credlist, NEEDS=devices.NEEDS, VENDORS=devplus.VENDORS,
-                           HW_PARTS=devplus.HW_PARTS, CHECKS={k: {"label": v[0], "warn": v[1], "crit": v[2],
+                           HW_PARTS=devplus.HW_PARTS, STOR_VENDORS=devices.storage.VENDORS, CHECKS={k: {"label": v[0], "warn": v[1], "crit": v[2],
                                                                    "inv": v[3], "snmp": v[4]}
                                                                for k, v in devices.CHECKS.items()})
 
@@ -2127,7 +2244,8 @@ def api_device(did):
     d = db()
     dev = _dev_or_404(did)
     checks = d.q("SELECT * FROM device_checks WHERE device_id=%s ORDER BY FIELD(type,'ping','tcp','ssh','http','cert',"
-                 "'inet_ssh','forti_wan','forti_sdwan','forti_if','snmp_uptime','snmp_cpu','snmp_mem','hw_health','ups_source',"
+                 "'inet_ssh','forti_wan','forti_sdwan','forti_ha','forti_fw','forti_lic','forti_vpn','forti_if',"
+                 "'stor_health','stor_cap','stor_disk','stor_hw','snmp_uptime','snmp_cpu','snmp_mem','hw_health','ups_source',"
                  "'ups_battery','ups_charge','ups_runtime','nas_raid','nas_disk','nas_temp','snmp_disk','printer_status',"
                  "'printer_supply','snmp_if','snmp_oid'), "
                  "CAST(target AS UNSIGNED), target", (did,))
@@ -2288,6 +2406,89 @@ def test_mail():
         flash(f"E-posta gönderilemedi: {e}", "error")
         audit("test_mail", "smtp", result=f"HATA: {e}")
     return redirect(url_for("settings_page") + "#eposta")
+
+
+@app.route("/api/settings/teams", methods=["POST"])
+@require("admin")
+def api_settings_teams():
+    f = request.get_json(silent=True) or {}
+    d = db()
+    url = str(f.get("url") or "").strip()
+    if url:
+        if not re.match(r"^https://[^\s]+$", url):
+            return jsonify(error="Webhook adresi https:// ile başlamalı"), 400
+        d.set_setting("teams_url_enc", creds.encrypt(url))
+    if f.get("remove"):
+        d.set_setting("teams_url_enc", "")
+        d.set_setting("teams_enabled", "0")
+        audit("settings_update", "teams", "kaldırıldı")
+        return jsonify(ok=True)
+    on = bool(f.get("enabled"))
+    if on and not d.get_setting("teams_url_enc"):
+        return jsonify(error="Önce Teams webhook adresini girin"), 400
+    d.set_setting("teams_enabled", "1" if on else "0")
+    audit("settings_update", "teams", "açık" if on else "kapalı")
+    return jsonify(ok=True)
+
+
+@app.route("/api/settings/teams/test", methods=["POST"])
+@require("admin")
+def api_settings_teams_test():
+    d = db()
+    url = notify.teams_url(d)
+    if not url:
+        return jsonify(error="Önce Teams webhook adresini kaydedin"), 400
+    try:
+        lang = mailer.system_lang(d)
+        T = lambda s: i18n.text(s, lang)
+        base = d.get_setting("panel_url") or ""
+        notify.post_card(url, T("Volnetup test mesajı"),
+                         [(T("Teams bildirimleri çalışıyor"), "Good",
+                           [(T("Gönderen"), current_user.username), (T("Zaman"), datetime.now(TZ).strftime("%d.%m.%Y %H:%M:%S"))])],
+                         [{"type": "Action.OpenUrl", "title": T("Paneli aç"), "url": base}] if base else [])
+        d.set_setting("teams_last_error", "")
+    except Exception as e:
+        audit("teams_test", "teams", result=f"HATA: {e}")
+        return jsonify(error=f"Gönderilemedi: {e}"), 502
+    audit("teams_test", "teams")
+    return jsonify(ok=True)
+
+
+@app.route("/api/settings/summary", methods=["POST"])
+@require("admin")
+def api_settings_summary():
+    f = request.get_json(silent=True) or {}
+    d = db()
+    days = sorted({int(x) for x in f.get("days") or [] if str(x).isdigit() and 0 <= int(x) <= 6})
+    tm = str(f.get("time") or "17:00").strip()
+    if not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", tm):
+        return jsonify(error="Saat SS:DD biçiminde olmalı (örn. 17:00)"), 400
+    to = str(f.get("to") or "").strip()[:1000]
+    bad = [a for a in alarms.split_emails(to) if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", a)]
+    if bad:
+        return jsonify(error=f"Geçersiz e-posta adresi: {bad[0]}"), 400
+    if f.get("enabled") and not days:
+        return jsonify(error="En az bir gün seçin"), 400
+    d.set_setting("summary_enabled", "1" if f.get("enabled") else "0")
+    d.set_setting("summary_days", ",".join(str(x) for x in days) or "0,4")
+    d.set_setting("summary_time", tm)
+    d.set_setting("summary_to", to)
+    audit("settings_update", "özet raporu", f"{'açık' if f.get('enabled') else 'kapalı'} · {','.join(summary.DAYS_TR[x] for x in days)} {tm}")
+    return jsonify(ok=True)
+
+
+@app.route("/api/settings/summary/send", methods=["POST"])
+@require("admin")
+def api_settings_summary_send():
+    d = db()
+    try:
+        to = summary.recipients(d)
+        summary.send(d)
+    except Exception as e:
+        audit("summary_send", "özet raporu", result=f"HATA: {e}")
+        return jsonify(error=f"Gönderilemedi: {e}"), 502
+    audit("summary_send", ", ".join(to))
+    return jsonify(ok=True, to=to)
 
 
 @app.route("/users", methods=["GET", "POST"])
