@@ -153,7 +153,7 @@ if (credsOf(['device', 'linux']).length) S.cred_src = 'saved';
 if (credsOf(['snmp2', 'snmp3']).length) S.snmp_src = 'saved';
 if (credsOf(['apitoken']).length) S.api_src = 'saved';
 let tcpPorts = [];
-const SEL = {};
+const SEL = {};   // "type|target" -> {type, target, label, warn, crit, on, info}
 
 if (DEV) {
   ['name', 'dtype', 'address', 'location', 'notes', 'ssh_port', 'web_url', 'cred_user', 'snmp_user'].forEach(k => { if (DEV[k] != null) $(k).value = DEV[k]; });
@@ -327,7 +327,7 @@ function key(t, tg) { return t + '|' + (tg ?? ''); }
 function ensure(t, tg, on, extra = {}) {
   const k = key(t, tg);
   if (!SEL[k]) SEL[k] = Object.assign({type: t, target: tg ?? '', label: null, warn: CK[t].warn, crit: CK[t].crit, on: on, auto: true}, extra);
-  else if (SEL[k].auto && !SEL[k].touched) SEL[k].on = on;
+  else if (SEL[k].auto && !SEL[k].touched) SEL[k].on = on;   // default may change once the test result arrives
   return SEL[k];
 }
 function thrHtml(k, c, unit) {

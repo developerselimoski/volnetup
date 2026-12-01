@@ -4,6 +4,8 @@
 {% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='gridstack.min.css') }}">{% endblock %}
 {% block content %}
 {% set admin = current_user.can('admin') %}
+{% if upd_fail %}<div class="alertbar" id="updFail">{{ upd_fail.message }} <a href="{{ url_for('settings_page') }}#sistem" style="font-weight:600">Ayrıntılar</a>
+  <button type="button" class="btn sm" style="margin-left:10px" onclick="api('/api/update/ack',{method:'POST',body:{}}).then(()=>this.parentNode.remove())">Kapat</button></div>{% endif %}
 <div class="topline"><h1>Genel Bakış</h1><span class="spacer"></span>
   <span class="muted small">Veriler 60 saniyede bir yenilenir</span>
   {% if admin %}<button type="button" class="btn sm" id="dwReset">Varsayılan düzen</button>

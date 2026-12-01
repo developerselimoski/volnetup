@@ -9,7 +9,7 @@ async function api(url, opts = {}) {
   }
   const r = await fetch(url, o);
   let data = {};
-  try { data = await r.json(); } catch (e) { }
+  try { data = await r.json(); } catch (e) { /* ignore */ }
   if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
   return data;
 }

@@ -80,7 +80,7 @@
     const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
     document.documentElement.dataset.theme = t;
     try { localStorage.setItem('vmmonTheme', t); } catch (e) {}
-    location.reload();
+    location.reload();   // charts pick up the new colors
   };
 })();
 [['hostPend', 'hostPendLeft'], ['portPend', 'portPendLeft']].forEach(([id, oid]) => {

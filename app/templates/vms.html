@@ -67,7 +67,7 @@ async function openConsole(b) {
   b.disabled = true; b.classList.add('busy');
   try {
     const r = await api(`/api/vm/${encodeURIComponent(v.moid)}/console`, {method: 'POST', body: {}});
-    const url = r.url.replace('{host}', location.hostname);
+    const url = r.url.replace('{host}', location.hostname);   // appliance: Guacamole on this server's own address
     if (w && !w.closed) w.location.replace(url); else window.open(url, '_blank');
   } catch (x) { if (w) w.close(); toast(x.message, true); }
   b.disabled = false; b.classList.remove('busy');

@@ -18,6 +18,7 @@ import devices
 import devplus
 import feedback
 import guac
+import updater
 import guest
 import hostctl
 import i18n
@@ -49,6 +50,7 @@ ACTIONS = {
     "vcenter_create": "vCenter ekle", "vcenter_update": "vCenter güncelle", "vcenter_delete": "vCenter sil",
     "device_create": "Cihaz ekle", "device_update": "Cihaz güncelle", "device_delete": "Cihaz sil",
     "device_test": "Cihaz bağlantı testi", "device_check_delete": "Cihaz kontrolü sil",
+    "update_check": "Güncellemeleri denetle (GitHub)", "update_apply": "Güncelleme yükle",
     "setup_finish": "İlk kurulum", "host_setup_apply": "İlk kurulum (sunucu)",
 }
 A_COLS = ("a.id, a.rule_id, a.check_id, a.entity_type, a.moid, a.entity_name, a.value, a.cur_value, a.threshold, "
@@ -427,7 +429,9 @@ def dashboard():
     bad = sorted([x for x in devs if x["worst"] in ("crit", "warn")], key=lambda x: (x["worst"] != "crit", x["name"]))
     vm_list = [{"moid": v["moid"], "name": v["name"]} for v in sorted(vms, key=lambda v: (v["name"] or "").lower())]
     host_list = [{"moid": h["moid"], "name": h["name"]} for h in hosts]
-    return render_template("dashboard.html", counts=counts, hosts=hosts, dss=dss, tops=tops, alarms=alarms,
+    upd = hostctl.update_state() if current_user.can("admin") else None
+    upd_fail = upd if upd and upd.get("state") == "failed" and not upd.get("ack") else None
+    return render_template("dashboard.html", upd_fail=upd_fail, counts=counts, hosts=hosts, dss=dss, tops=tops, alarms=alarms,
                            favs=favorite_vms(d), fav_devs=[x for x in devs if x["fav"]], dev_n=len(devs), dsum=dsum,
                            dev_bad=bad[:10], vm_list=vm_list, host_list=host_list, LAYOUT=dash_layout(d),
                            CATALOG=DASH_WIDGETS, DEV_ST={"crit": "Kritik", "warn": "Uyarı", "unknown": "Bilinmiyor",
@@ -512,6 +516,61 @@ def api_dash_layout():
         return jsonify(error=str(e)), 400
     d.set_setting("dash_layout", json.dumps(items, ensure_ascii=False))
     return jsonify(ok=True, layout=items)
+
+
+@app.route("/api/update")
+@require("admin")
+def api_update():
+    d = db()
+    info = updater.latest(d)
+    st = hostctl.status()
+    return jsonify(current=updater.current(), latest=info, available=updater.available(d),
+                   agent=st.get("online"), agent_version=st.get("agent"), state=hostctl.update_state())
+
+
+@app.route("/api/update/check", methods=["POST"])
+@require("admin")
+def api_update_check():
+    d = db()
+    try:
+        info = updater.check(d)
+    except RuntimeError as e:
+        return jsonify(error=str(e)), 502
+    audit("update_check", info.get("tag") or "-")
+    return jsonify(ok=True, latest=info, available=updater.available(d), current=updater.current())
+
+
+@app.route("/api/update/apply", methods=["POST"])
+@require("admin")
+def api_update_apply():
+    d = db()
+    info = updater.latest(d)
+    if not updater.available(d):
+        return jsonify(error="Kurulacak yeni bir sürüm yok"), 400
+    st = hostctl.status()
+    if st.get("online") and updater.vtuple(st.get("agent")) < (1, 3):
+        return jsonify(error="Sunucu yardımcı servisi (vmmon-hostagent) bu özellik için eski; önce güncellenmeli"), 400
+    try:
+        rid = hostctl.send("update_apply", {"tag": info["tag"]})
+    except RuntimeError as e:
+        return jsonify(error=str(e)), 400
+    r = hostctl.wait_result(rid, timeout=30)
+    if not r:
+        return jsonify(error="Sunucu yardımcı servisi yanıt vermedi"), 504
+    if r.get("state") == "error":
+        return jsonify(error=r.get("message")), 400
+    audit("update_apply", info["tag"], f"{updater.current()} -> {info['tag']}")
+    return jsonify(ok=True, message=r.get("message"))
+
+
+@app.route("/api/update/ack", methods=["POST"])
+@require("admin")
+def api_update_ack():
+    try:
+        hostctl.send("update_ack")
+    except RuntimeError as e:
+        return jsonify(error=str(e)), 400
+    return jsonify(ok=True)
 
 
 @app.route("/api/feedback", methods=["POST"])
@@ -1088,6 +1147,7 @@ def settings_page():
     }
     info["monitor_interval"] = d.get_setting("monitor_interval_min", "5")
     info["system_lang"] = mailer.system_lang(d)
+    info["version"] = updater.current()
     info["monitor_last_loop"] = d.get_setting("monitor_last_loop")
     gc = {k: d.get_setting(k, "") for k in ("guac_url", "guac_public_url", "guac_user", "guac_mode", "guac_kbd", "guac_verify")}
     gc["has_pass"] = bool(d.get_setting("guac_pass_enc"))

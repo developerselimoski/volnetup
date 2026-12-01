@@ -298,6 +298,7 @@
 <div class="card">
   <h2>Sistem</h2>
   <div class="kv">
+    <div>Volnetup sürümü</div><div><b>{{ info.version }}</b></div>
     <div>vCenter</div><div>{{ vcenter }}</div>
     <div>Son izleme döngüsü</div><div>{{ info.monitor_last_loop|local if info.monitor_last_loop else '-' }}</div>
     <div>Toplama aralığı</div><div>{{ info.interval }} saniye</div>
@@ -308,10 +309,70 @@
   </div>
   <p class="muted small">Veri saklama süreleri sunucudaki <code>/opt/vmmon/app.env</code> dosyasından yönetilir.</p>
 </div>
+<div class="upd-wrap"><div class="card upd-card" id="updCard">
+  <h2>Güncellemeler</h2>
+  <div class="kv">
+    <div>Kurulu sürüm</div><div><b id="updCur">{{ info.version }}</b></div>
+    <div>Son sürüm</div><div id="updLatest">-</div>
+    <div>Son kontrol</div><div id="updChecked">-</div>
+  </div>
+  <div id="updMsg" class="upd-msg" hidden></div>
+  <pre id="updNotes" class="upd-notes" hidden></pre>
+  <div class="btns" style="margin-top:12px;justify-content:flex-end">
+    <button type="button" class="btn" id="updCheck">Güncellemeleri denetle</button>
+    <button type="button" class="btn p" id="updApply" hidden>Güncellemeyi yükle</button>
+  </div>
+  <p class="muted small" style="margin:10px 0 0">Yeni sürümler haftada bir otomatik kontrol edilir. Güncelleme sadece uygulama kodunu değiştirir; ayarlar, veriler ve parolalar korunur. Uygulama 3 dakika içinde açılmazsa eski sürüme otomatik dönülür.</p>
+</div></div>
 </div>
 {% endblock %}
 {% block scripts %}
 <script>
+(function () {
+  const $u = id => document.getElementById(id);
+  let polling = null, busy = false;
+  const ST = {starting: 'Güncelleme başlıyor...', downloading: 'Yeni sürüm indiriliyor...', installing: 'Yeni sürüm kuruluyor...',
+              restarting: 'Uygulama yeniden başlatılıyor, bu 1-3 dakika sürebilir...'};
+  function msg(t, cls) { const m = $u('updMsg'); m.hidden = !t; m.className = 'upd-msg ' + (cls || ''); m.textContent = t || ''; }
+  function render(d) {
+    $u('updCur').textContent = d.current;
+    const L = d.latest || {};
+    $u('updLatest').innerHTML = L.tag ? `<b>${esc(L.tag)}</b>${L.published ? ' · ' + fmtTime(Date.parse(L.published), true) : ''}${L.url ? ` · <a href="${esc(L.url)}" target="_blank" rel="noopener">GitHub</a>` : ''}` : (L.checked ? 'Yayınlanmış sürüm yok' : '-');
+    $u('updChecked').textContent = L.checked ? fmtTime(L.checked * 1000, true) + (L.error ? ' (hata: ' + L.error + ')' : '') : '-';
+    $u('updNotes').hidden = !(d.available && L.notes); $u('updNotes').textContent = L.notes || '';
+    $u('updApply').hidden = !d.available; $u('updApply').textContent = `Güncellemeyi yükle (${L.tag || ''})`;
+    const s = d.state || {};
+    if (ST[s.state] && Date.now() / 1000 - (s.time || 0) < 900) { msg(ST[s.state] + (s.message ? ' · ' + s.message : ''), 'run'); startPoll(); }
+    else if (s.state === 'failed' && !s.ack) msg(s.message, 'err');
+    else if (s.state === 'done' && !s.ack && Date.now() / 1000 - (s.time || 0) < 86400) msg(s.message, 'ok');
+    else if (!d.available && L.tag) msg('Volnetup güncel.', 'ok');
+    else if (d.available) msg(`Yeni sürüm var: ${L.tag}`, 'info');
+    else msg('');
+  }
+  async function load() { try { render(await api('/api/update')); } catch (e) { if (!polling) msg(e.message, 'err'); } }
+  function startPoll() {
+    if (polling) return;
+    polling = setInterval(async () => {
+      try { const d = await api('/api/update'); render(d);
+        if (!ST[(d.state || {}).state]) { clearInterval(polling); polling = null; $u('updApply').disabled = false;
+          if ((d.state || {}).state === 'done') setTimeout(() => location.reload(), 2500); } }
+      catch (e) { msg('Uygulama yeniden başlatılıyor, bekleniyor...', 'run'); }
+    }, 4000);
+  }
+  $u('updCheck').onclick = async () => {
+    if (busy) return; busy = true; $u('updCheck').disabled = true; msg('GitHub kontrol ediliyor...', 'run');
+    try { await api('/api/update/check', {method: 'POST', body: {}}); await load(); }
+    catch (e) { msg(e.message, 'err'); }
+    busy = false; $u('updCheck').disabled = false;
+  };
+  $u('updApply').onclick = async () => {
+    if (!confirm('Güncelleme kurulsun mu? Uygulama birkaç dakika erişilemez olacak.')) return;
+    $u('updApply').disabled = true;
+    try { await api('/api/update/apply', {method: 'POST', body: {}}); msg(ST.starting, 'run'); startPoll(); }
+    catch (e) { msg(e.message, 'err'); $u('updApply').disabled = false; }
+  };
+  load();
+})();
 (function () {
   const btns = document.querySelectorAll('#stabs button');
   const show = t => {
@@ -552,7 +613,7 @@ async function waitFor(target, title, text) {
     let ok = false;
     try { await fetch(url + '/healthz?' + Date.now(), {mode: 'no-cors', cache: 'no-store'}); ok = true; } catch (e) {}
     if (ok && sec >= 4) { location.href = url + '/settings#web'; return; }
-    if (sec > 45) { location.href = url + '/settings#web'; return; }
+    if (sec > 45) { location.href = url + '/settings#web'; return; }   // e.g. certificate not yet accepted for the new port
     setTimeout(tick, 2000);
   };
   setTimeout(tick, 3000);

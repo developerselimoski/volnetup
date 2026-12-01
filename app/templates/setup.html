@@ -360,7 +360,7 @@ async function finish() {
       (sy.mode === 'dhcp' ? '<br><span class="muted small">DHCP ile IP değiştiyse yeni adres sunucunun konsol ekranında yazar.</span>' : '');
     const started = Date.now();
     const poll = async () => {
-      if (Date.now() - started > 30000) {
+      if (Date.now() - started > 30000) {   // the server is surely down by now; wait until it answers again
         try { await fetch(url + '/healthz?' + Date.now(), {mode: 'no-cors', cache: 'no-store'}); location.href = url + '/login'; return; } catch (e) {}
       }
       if (Date.now() - started > 300000) return;
@@ -390,7 +390,7 @@ $('next').addEventListener('click', async () => {
   $('next').disabled = false;
   if (err === '') return;
   if (err) return toast(err, true);
-  if (step === 6) {
+  if (step === 6) {   // validate the server-side part before the summary
     try { await api('/api/setup/check', {method: 'POST', body: {system: systemBody()}}); }
     catch (e) { return toast(e.message, true); }
   }

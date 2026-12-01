@@ -11,6 +11,7 @@ import creds
 import devices
 import devplus
 import feedback
+import updater
 import guest
 import vc
 from db import DB, wait_for_db
@@ -352,6 +353,9 @@ class Monitor:
                     pool.submit(self.run_device, r["id"])
                 self.db.set_setting("monitor_last_loop", utcnow().strftime("%Y-%m-%d %H:%M:%S"))
                 self.maintenance()
+                if time.time() - getattr(self, "last_upd", 0) > 3600:
+                    self.last_upd = time.time()
+                    updater.maybe_check(self.db)
                 if time.time() - getattr(self, "last_fb", 0) > 600:
                     self.last_fb = time.time()
                     feedback.retry_pending(self.db)

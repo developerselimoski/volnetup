@@ -9,12 +9,16 @@ import shutil
 import socket
 import subprocess
 import sys
+import tarfile
+import tempfile
+import threading
 import time
 import traceback
+import urllib.request
 
 import yaml
 
-VERSION = "1.2"
+VERSION = "1.3"
 CTL = os.environ.get("VMMON_HOSTCTL", "/opt/vmmon/hostctl")
 NETPLAN = os.environ.get("VMMON_NETPLAN_DIR", "/etc/netplan")
 BACKUP = os.environ.get("VMMON_BACKUP_DIR", "/opt/vmmon/hostctl-backup")
@@ -35,6 +39,11 @@ FIRSTBOOT_DONE = os.path.join(VMMON_DIR, ".firstboot-done")
 OS_USER = os.environ.get("VOLNETUP_OS_USER", "volans")
 ISSUE = os.environ.get("VOLNETUP_ISSUE", "/etc/issue")
 ZONEINFO = "/usr/share/zoneinfo"
+UPDATE_REPO = os.environ.get("VOLNETUP_UPDATE_REPO", "developerselimoski/volnetup")
+UPDATE_DIR = os.path.join(VMMON_DIR, "update-backup")
+UPDATE_STATE = os.path.join(CTL, "update.json")
+TAG_RE = re.compile(r"^v?\d+(\.\d+){1,3}$")
+_update_lock = threading.Lock()
 NTP_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,252})$")
 _issue_cache = {"t": 0, "text": None}
 _sys_cache = {"t": 0, "data": None}
@@ -692,6 +701,111 @@ def regen_cert(hostname, ips, restart=True):
         run(["docker", "restart", "vmmon-app"], check=False)
 
 
+def update_state(**kw):
+    st = read_json(UPDATE_STATE) or {}
+    st.update(kw, time=time.time())
+    write_json(UPDATE_STATE, st)
+    if kw.get("message"):
+        log("güncelleme: " + kw["message"])
+
+
+def compose(*args, timeout=900):
+    return run(["docker", "compose", "--project-directory", VMMON_DIR, "-f", os.path.join(VMMON_DIR, "docker-compose.yml"),
+                *args], timeout=timeout)
+
+
+def app_healthy(wait=180):
+    end = time.time() + wait
+    stable = None
+    while time.time() < end:
+        try:
+            out = subprocess.run(["docker", "inspect", "-f", "{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{.RestartCount}}",
+                                  "vmmon-app"], capture_output=True, text=True, timeout=15).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            out = ""
+        state, health, restarts = (out.split("|") + ["", "", ""])[:3]
+        if health == "healthy":
+            return True
+        if not health and state == "running":
+            stable = stable or (time.time(), restarts)
+            if restarts != stable[1]:
+                stable = None
+            elif time.time() - stable[0] > 30:
+                return True
+        else:
+            stable = None
+        time.sleep(5)
+    return False
+
+
+def read_version(app_dir):
+    try:
+        with open(os.path.join(app_dir, "VERSION"), encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return "?"
+
+
+def do_update(tag):
+    app_dir = os.path.join(VMMON_DIR, "app")
+    old = read_version(app_dir)
+    os.makedirs(UPDATE_DIR, mode=0o700, exist_ok=True)
+    backup = os.path.join(UPDATE_DIR, f"app-{old}-{time.strftime('%Y%m%d-%H%M%S')}")
+    tmp = tempfile.mkdtemp(prefix="volnetup-update-")
+    replaced = False
+    try:
+        update_state(state="downloading", tag=tag, old=old, message=f"{tag} sürümü indiriliyor")
+        url = f"https://api.github.com/repos/{UPDATE_REPO}/tarball/{tag}"
+        req = urllib.request.Request(url, headers={"User-Agent": "volnetup-updater", "Accept": "application/vnd.github+json"})
+        tgz = os.path.join(tmp, "src.tar.gz")
+        with urllib.request.urlopen(req, timeout=120) as r, open(tgz, "wb") as f:
+            shutil.copyfileobj(r, f)
+        src = os.path.join(tmp, "src")
+        os.makedirs(src)
+        with tarfile.open(tgz) as t:
+            for m in t.getmembers():
+                if m.name.startswith("/") or ".." in m.name.split("/") or m.issym() or m.islnk():
+                    raise RuntimeError(f"pakette geçersiz dosya: {m.name}")
+            t.extractall(src)
+        tops = os.listdir(src)
+        new_app = os.path.join(src, tops[0], "app") if len(tops) == 1 else ""
+        if not os.path.isfile(os.path.join(new_app, "web.py")):
+            raise RuntimeError("indirilen pakette app/ klasörü bulunamadı")
+        new_ver = read_version(new_app)
+        update_state(state="installing", new=new_ver, message=f"{old} → {new_ver} kuruluyor")
+        n = 1
+        while os.path.exists(backup):
+            n += 1
+            backup = os.path.join(UPDATE_DIR, f"app-{old}-{time.strftime('%Y%m%d-%H%M%S')}-{n}")
+        shutil.copytree(app_dir, backup, symlinks=True)
+        shutil.rmtree(app_dir)
+        shutil.copytree(new_app, app_dir, symlinks=True)
+        replaced = True
+        update_state(state="restarting", message="Uygulama yeniden derleniyor ve başlatılıyor")
+        compose("up", "-d", "--build")
+        if not app_healthy():
+            raise RuntimeError("yeni sürüm 3 dakika içinde sağlıklı başlamadı")
+        for old_b in sorted(glob.glob(os.path.join(UPDATE_DIR, "app-*")))[:-3]:
+            shutil.rmtree(old_b, ignore_errors=True)
+        update_state(state="done", ok=True, ack=False, version=new_ver,
+                     message=f"Güncelleme tamamlandı: {old} → {new_ver}")
+    except Exception as e:
+        msg = str(e)[:400]
+        if replaced:
+            try:
+                shutil.rmtree(app_dir, ignore_errors=True)
+                shutil.copytree(backup, app_dir, symlinks=True)
+                compose("up", "-d", "--build")
+                app_healthy()
+                msg += f"; eski sürüm ({old}) geri yüklendi"
+            except Exception as e2:
+                msg += f"; geri yükleme de başarısız: {e2}. Yedek: {backup}"
+        update_state(state="failed", ok=False, ack=False, message=f"Güncelleme tamamlanamadı: {msg}")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+        _update_lock.release()
+
+
 def handle(req):
     rid, action = req.get("id"), req.get("action")
     pend = read_json(STATE)
@@ -801,6 +915,21 @@ def handle(req):
             return {"id": rid, "state": "error", "message": str(e)}
         return {"id": rid, "state": "rebooting", "steps": steps, "port": c.get("port") or current_port(),
                 "message": "Ayarlar uygulandı, sunucu yeniden başlatılıyor", "_after": reboot_later}
+    if action == "update_apply":
+        tag = str((req.get("config") or {}).get("tag") or "")
+        if not TAG_RE.match(tag):
+            return {"id": rid, "state": "error", "message": "Geçersiz sürüm etiketi"}
+        if not _update_lock.acquire(blocking=False):
+            return {"id": rid, "state": "error", "message": "Bir güncelleme zaten sürüyor"}
+        write_json(UPDATE_STATE, {"state": "starting", "tag": tag, "time": time.time(), "message": f"{tag} güncellemesi başlıyor"})
+        threading.Thread(target=do_update, args=(tag,), daemon=True).start()
+        return {"id": rid, "state": "started", "message": f"{tag} güncellemesi başladı"}
+    if action == "update_ack":
+        st = read_json(UPDATE_STATE)
+        if st:
+            st["ack"] = True
+            write_json(UPDATE_STATE, st)
+        return {"id": rid, "state": "ok", "message": "tamam"}
     if action == "port_confirm":
         st = read_json(PORT_STATE)
         if not st:

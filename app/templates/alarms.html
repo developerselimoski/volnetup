@@ -150,7 +150,7 @@ document.querySelectorAll('[data-scope]').forEach(b => b.onclick = async () => {
 document.querySelectorAll('[name=sc_scope]').forEach(r => r.onchange = () => {
   if (r.value === SC.rule.scope) return;
   SC.rule.scope = r.value;
-  SC.entities.forEach(e => e.apply = r.value === 'all');
+  SC.entities.forEach(e => e.apply = r.value === 'all');   // all -> everything on; selected -> start empty
   scRender();
 });
 const bulk = on => document.querySelectorAll('.sc_ap').forEach(c => { c.checked = on; SC.entities[c.dataset.i].apply = on; });

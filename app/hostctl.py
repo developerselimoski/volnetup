@@ -26,6 +26,10 @@ def result():
     return _read("result.json")
 
 
+def update_state():
+    return _read("update.json")
+
+
 def pending():
     s = _read("status.json")
     return (s or {}).get("pending")

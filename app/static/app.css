@@ -358,3 +358,10 @@ svg.os-ico.os-other{fill:none;stroke:var(--muted);stroke-width:1.8;stroke-lineca
 button.con-btn:hover{background:#2f6fdf;color:#fff}
 .con-btn.off{opacity:.35;cursor:default;border-color:var(--line);background:none;color:var(--muted)}
 .con-btn.busy{opacity:.5;cursor:progress}
+.upd-wrap{display:flex;justify-content:flex-end}
+.upd-card{width:100%;max-width:560px}
+.upd-msg{margin-top:12px;padding:9px 12px;border-radius:6px;font-size:13px;background:var(--line)}
+.upd-msg.ok{background:rgba(30,142,78,.12);color:var(--ok)}
+.upd-msg.err{background:rgba(201,48,44,.12);color:var(--crit)}
+.upd-msg.run,.upd-msg.info{background:rgba(47,111,223,.12);color:#2f6fdf}
+.upd-notes{white-space:pre-wrap;font:12.5px/1.5 inherit;font-family:inherit;max-height:220px;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px 12px;margin:10px 0 0}
