@@ -10,7 +10,7 @@
 <link rel="apple-touch-icon" href="{{ url_for('static', filename='apple-touch-icon.png') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
 </head>
-<body>
+<body class="login-page">
 <a class="corp" href="https://volansyazilim.com" target="_blank" rel="noopener" title="volansyazilim.com"><img src="{{ url_for('static', filename='volans.png') }}" alt="Volans Yazılım"></a>
 {{ langsw('login-lang', request.full_path) }}
 <div class="login">
@@ -26,7 +26,7 @@
     <input name="username" autocomplete="username" autofocus required>
     <label>Şifre</label>
     <input name="password" type="password" autocomplete="current-password" required>
-    <label class="remember"><input type="checkbox" name="remember" value="1"> Beni hatırla <span>(7 gün)</span></label>
+    <label class="remember"><input type="checkbox" name="remember" value="1"> Beni hatırla</label>
     <button class="btn p" style="width:100%">Giriş yap</button>
   </form>
 </div>
