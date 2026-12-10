@@ -134,7 +134,7 @@ def collect(si, vimtype, props):
 VM_PROPS = ["name", "runtime.powerState", "runtime.host", "config.hardware.numCPU",
             "config.hardware.memoryMB", "config.guestFullName", "guest.ipAddress",
             "guest.toolsRunningStatus", "summary.storage.committed",
-            "summary.storage.uncommitted", "config.template", "config.annotation", "snapshot"]
+            "summary.storage.uncommitted", "config.template", "config.annotation", "snapshot", "parent"]
 
 HOST_PROPS = ["name", "parent", "runtime.connectionState", "runtime.powerState",
               "hardware.cpuInfo.numCpuCores", "hardware.cpuInfo.hz", "hardware.memorySize",
@@ -200,6 +200,20 @@ def inventory(si):
             "obj": h["obj"],
         })
 
+    folders = {f["moid"]: f for f in collect(si, vim.Folder, ["name", "parent"])}
+
+    def folder_path(ref):
+        parts, seen = [], set()
+        while ref is not None and isinstance(ref, vim.Folder) and ref._moId in folders and ref._moId not in seen:
+            seen.add(ref._moId)
+            f = folders[ref._moId]
+            parent = f.get("parent")
+            if parent is None or isinstance(parent, vim.Datacenter):
+                break
+            parts.append(f.get("name") or "")
+            ref = parent
+        return " / ".join(reversed(parts))
+
     vms = []
     for v in collect(si, vim.VirtualMachine, VM_PROPS):
         host = v.get("runtime.host")
@@ -217,6 +231,7 @@ def inventory(si):
             "uncommitted_gb": round((v.get("summary.storage.uncommitted") or 0) / GB, 2),
             "is_template": 1 if v.get("config.template") else 0,
             "annotation": v.get("config.annotation"),
+            "folder": folder_path(v.get("parent"))[:512],
             "obj": v["obj"],
             **snap_summary(v.get("snapshot"), v["obj"]),
         })

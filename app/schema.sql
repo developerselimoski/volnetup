@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS vms (
   snap_count INT NOT NULL DEFAULT 0,
   snap_oldest DATETIME NULL,
   snap_size_gb DOUBLE NULL,
+  folder VARCHAR(512) NULL,
   present TINYINT(1) NOT NULL DEFAULT 1,
   updated_at DATETIME,
   KEY idx_host (host_moid),

@@ -13,6 +13,7 @@
   <span class="spacer"></span>
   <span class="muted small" id="cnt"></span>
 </div>
+<div class="fchips" id="fchips" hidden></div>
 <div class="card" style="padding:0">
   <div class="tablewrap">
   <table id="t">
@@ -32,7 +33,8 @@
 {% endblock %}
 {% block scripts %}
 <script>
-let VMS = [], sortK = 'name', sortDir = 1;
+let VMS = [], sortK = 'name', sortDir = 1, FOLDER = null;
+try { const f = localStorage.getItem('vmfolder'); if (f !== null) FOLDER = f; } catch (e) {}
 const MON_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>';
 const MULTI = {{ 'true' if MULTI_VC else 'false' }};
 const $ = id => document.getElementById(id);
@@ -102,6 +104,13 @@ function render() {
   try { localStorage.setItem('vmfilter', JSON.stringify({q: $('q').value, fpower: fp, fhost: fh, falarm: fa, ftpl: ft})); } catch (e) {}
   let rows = VMS.filter(v => (!fv || String(v.vcid) === fv) && (ft || !v.template) && (!fp || v.power === fp) && (!fh || v.host_moid === fh) && (!fa || v.alarm)
     && (!q || [v.name, v.ip, v.os, v.host].some(x => (x || '').toLocaleLowerCase('tr').includes(q))));
+  const folders = [...new Set(VMS.filter(v => ft || !v.template).map(v => v.folder || ''))].sort((a, b) => (a === '') - (b === '') || a.localeCompare(b, 'tr'));
+  if (FOLDER !== null && !folders.includes(FOLDER)) FOLDER = null;
+  const cnt = f => rows.filter(v => (v.folder || '') === f).length;
+  $('fchips').hidden = !folders.length || (folders.length === 1 && folders[0] === '');
+  $('fchips').innerHTML = `<button type="button" data-f="*" class="${FOLDER === null ? 'on' : ''}">Tümü <b>${rows.length}</b></button>` +
+    folders.map(f => `<button type="button" data-f="${esc(f)}" class="${FOLDER === f ? 'on' : ''}${cnt(f) ? '' : ' empty'}">${f ? esc(f) : 'Klasörsüz'} <b>${cnt(f)}</b></button>`).join('');
+  if (FOLDER !== null) rows = rows.filter(v => (v.folder || '') === FOLDER);
   rows.sort((a, b) => {
     let x = val(a, sortK), y = val(b, sortK);
     if (x === null || x === undefined) return 1;
@@ -149,6 +158,12 @@ $('t').tBodies[0].addEventListener('click', async e => {
   } catch (x) { toast('Kaydedilemedi: ' + x.message, true); b.disabled = false; }
 });
 ['q','fpower','fhost','falarm','ftpl','fvc'].forEach(id => $(id) && $(id).addEventListener('input', render));
+$('fchips').addEventListener('click', e => {
+  const b = e.target.closest('[data-f]'); if (!b) return;
+  FOLDER = b.dataset.f === '*' ? null : b.dataset.f;
+  try { if (FOLDER === null) localStorage.removeItem('vmfolder'); else localStorage.setItem('vmfolder', FOLDER); } catch (x) {}
+  render();
+});
 async function load() {
   try { VMS = (await api('/api/vms')).vms; render(); } catch (e) { toast('VM listesi alınamadı: ' + e.message, true); }
 }

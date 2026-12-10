@@ -659,7 +659,7 @@ def api_vms():
             "moid": v["moid"], "name": v["name"], "power": v["power_state"], "host": v["host_name"],
             "host_moid": v["host_moid"], "vcid": v["vcenter_id"], "vc": vcn.get(v["vcenter_id"], ""), "cpu": v["num_cpu"], "mem_mb": v["mem_mb"], "ip": v["ip"],
             "os": v["guest_os"], "tools": v["tools_status"], "template": v["is_template"],
-            "disk_gb": v["committed_gb"],
+            "disk_gb": v["committed_gb"], "folder": v.get("folder") or "",
             "alarm": (2 if a and a["crit"] else 1) if a else 0, "muted": bool(v["muted"]), "fav": v["moid"] in favs,
             "mon": ({k: int(mon[v["moid"]][k] or 0) for k in ("n", "ok", "warn", "crit")} if v["moid"] in mon else None),
             **{c: m.get(c) for c in VM_COLS},

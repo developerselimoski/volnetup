@@ -31,6 +31,7 @@ def main():
         ("vms", "snap_count", "INT NOT NULL DEFAULT 0"),
         ("vms", "snap_oldest", "DATETIME NULL"),
         ("vms", "snap_size_gb", "DOUBLE NULL"),
+        ("vms", "folder", "VARCHAR(512) NULL"),
         ("hosts", "vcenter_id", "INT NOT NULL DEFAULT 1"),
         ("datastores", "vcenter_id", "INT NOT NULL DEFAULT 1"),
     ):
@@ -61,6 +62,9 @@ def main():
                     "VALUES (%s,%s,%s,%s,%s,%s,%s)", rules)
             db.set_setting(f"rules_seeded_{key}", "1")
             print(f"[init] yeni alarm kuralları eklendi: {key}", flush=True)
+    if db.get_setting("folders_seeded") != "1":
+        db.set_setting("refresh_inventory", "1")
+        db.set_setting("folders_seeded", "1")
     print("[init] veritabanı hazır", flush=True)
 
 

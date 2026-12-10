@@ -398,3 +398,12 @@ body.login-page .login .card input{background:rgba(10,13,28,.75);border-color:rg
 body.login-page .login .card input:-webkit-autofill{-webkit-box-shadow:0 0 0 40px #0e1124 inset}
 body.login-page .login-lang{color:#c9d2f0}
 @media (max-width:700px){body.login-page .login{justify-content:center;padding:16px}}
+
+.fchips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}
+.fchips button{display:inline-flex;align-items:center;gap:7px;padding:5px 12px;border:1px solid var(--line);border-radius:16px;background:var(--panel);
+  color:var(--text);font:inherit;font-size:13px;cursor:pointer;line-height:1.4}
+.fchips button b{font-weight:600;color:var(--muted);font-size:12px}
+.fchips button:hover{border-color:var(--accent)}
+.fchips button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.fchips button.on b{color:rgba(255,255,255,.85)}
+.fchips button.empty{opacity:.55}

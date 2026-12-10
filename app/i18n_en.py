@@ -1,5 +1,6 @@
 
 PATTERNS = [
+    ("Eski snapshot ({#} gün)", "Old snapshot ({} days)"),
     ("IPsec VPN tüneli: {}", "IPsec VPN tunnel: {}"),
     ("{}: açık ({#} phase 2)", "{}: up ({} phase 2)"),
     ("{#}/{#} phase 2 açık", "{}/{} phase 2 up"),
@@ -1889,4 +1890,5 @@ EN = {
     ' · Giriş ekranına yönlendiriliyorsunuz...': ' · Redirecting to the sign-in page...',
     'Güncelleme tamamlandı': 'Update completed',
     'Güncelleme tamamlanamadı': 'The update could not be completed',
+    'Klasörsüz': 'No folder',
 }
